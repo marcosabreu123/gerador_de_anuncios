@@ -82,7 +82,6 @@ export default function PainelClientes({
   recebidoNoMesCentavos,
   mes,
   filtroInicial,
-  cadastroAberto,
   hoje,
   precos,
 }: {
@@ -91,14 +90,12 @@ export default function PainelClientes({
   recebidoNoMesCentavos: number;
   mes: string;
   filtroInicial: FiltroClientes;
-  // A Produção manda para cá com ?novo=1: o cadastro abre direto.
-  cadastroAberto: boolean;
   hoje: string;
   precos: Record<string, number>;
 }) {
   const [filtro, setFiltro] = useState<FiltroClientes>(filtroInicial);
   const [janela, setJanela] = useState<number>(JANELA_PADRAO);
-  const [formAberto, setFormAberto] = useState(cadastroAberto);
+  const [formAberto, setFormAberto] = useState(false);
 
   const comPlano = useMemo<Linha[]>(
     () => linhas.map((l) => ({ ...l, cobranca: situacaoDoPlano(l.dias, janela) })),
@@ -123,8 +120,6 @@ export default function PainelClientes({
 
   function fecharCadastro() {
     setFormAberto(false);
-    // Sem isto, recarregar a página com ?novo=1 abriria o cadastro de novo.
-    if (cadastroAberto) window.history.replaceState(null, "", filtro === "todos" ? "/clientes" : `/clientes?filtro=${filtro}`);
   }
 
   // Dois caminhos para o mesmo cadastro: conversando com a IA, que preenche a

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, SearchX, Store } from "lucide-react";
+import { Search, SearchX, Store } from "lucide-react";
 import { Avatar, CabecalhoPagina, EstadoVazio } from "@/components/ui";
 import { textoDoUltimoPedido, type FiltroProducao, type SituacaoCliente } from "@/lib/agencia/situacao-cliente";
 
@@ -69,7 +69,9 @@ function passaNoFiltro(c: ClienteCard, filtro: FiltroProducao): boolean {
 // A Produção pensada para escala: com 20, 50 ou 100 empresas, o que importa é
 // achar rápido e enxergar o que espera alguém. Por isso cards compactos, busca no
 // topo e atalhos para o que está em produção ou pronto para aprovar. Cadastrar
-// cliente fica na aba Clientes, com o plano.
+// cliente fica só na aba Clientes, onde o sócio escolhe entre o cadastro manual e
+// o com IA. Até 22/11/2026 havia aqui um botão "Novo cliente" que abria direto o
+// manual e pulava essa escolha.
 export default function ListaProducao({
   clientes,
   filtroInicial = "todos",
@@ -106,19 +108,11 @@ export default function ListaProducao({
     window.history.replaceState(null, "", novo === "todos" ? "/producao" : `/producao?filtro=${novo}`);
   }
 
-  const botaoNovo = podeCadastrar && (
-    <Link href="/clientes?novo=1" className="btn btn-outline">
-      <Plus size={16} aria-hidden="true" />
-      Novo cliente
-    </Link>
-  );
-
   return (
     <>
       <CabecalhoPagina
         titulo="Produção"
         descricao="Escolha o cliente para abrir um pedido ou aprovar as artes prontas."
-        acoes={botaoNovo}
       />
 
       <div className="flex flex-col lg:flex-row lg:items-center gap-3">
@@ -166,7 +160,6 @@ export default function ListaProducao({
                   ? "Cadastre a primeira empresa na aba Clientes, com o plano ou em teste."
                   : "Peça a um sócio para cadastrar a primeira empresa."
               }
-              acao={botaoNovo}
             />
           ) : (
             <EstadoVazio icone={SearchX} titulo="Nada encontrado" descricao="Tente outro termo ou troque o filtro." />

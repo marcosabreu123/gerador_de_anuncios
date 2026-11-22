@@ -17,10 +17,10 @@ const PAGAMENTOS_NA_LISTA = 40;
 export default async function ClientesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filtro?: string; novo?: string }>;
+  searchParams: Promise<{ filtro?: string }>;
 }) {
   await requireSocio();
-  const { filtro, novo } = await searchParams;
+  const { filtro } = await searchParams;
   const supabase = await createClient();
   const hoje = hojeSP();
   const periodo = mesAtual();
@@ -91,7 +91,6 @@ export default async function ClientesPage({
         recebidoNoMesCentavos={recebidoNoMesCentavos}
         mes={mes}
         filtroInicial={filtroDeClientes(filtro)}
-        cadastroAberto={novo === "1"}
         hoje={hoje}
         // O último valor cobrado em cada duração, para o cadastro já vir preenchido.
         precos={precosSugeridos(pacotes)}
