@@ -14,7 +14,12 @@ import {
   type CampoFicha,
   type RespostaCadastro,
 } from "@/lib/agencia/cadastro-ia";
-import { PRECO_TRANSCRICAO_USD_POR_MINUTO, custoTextoUSD, registrarGeracao } from "@/lib/agencia/custo";
+import {
+  PRECO_TRANSCRICAO_USD_POR_MINUTO,
+  custoDaFalha,
+  custoTextoUSD,
+  registrarGeracao,
+} from "@/lib/agencia/custo";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -78,6 +83,7 @@ export async function POST(request: NextRequest) {
       const minutos = (resultado.duracaoSegundos ?? audio.size / 32_000) / 60;
       await registrarGeracao({
         tipo: "transcricao",
+        etapa: "cadastro",
         modelo: "whisper-1",
         custoUsd: minutos * PRECO_TRANSCRICAO_USD_POR_MINUTO,
         usageRaw: { cadastro: sessao },
@@ -127,6 +133,7 @@ export async function POST(request: NextRequest) {
 
     await registrarGeracao({
       tipo: "texto",
+      etapa: "cadastro",
       modelo: saida.uso.modelo,
       custoUsd: custoTextoUSD(saida.uso.modelo, saida.uso.entrada, saida.uso.saida),
       usageRaw: { entrada: saida.uso.entrada, saida: saida.uso.saida, estimado: false, cadastro: sessao },
@@ -151,8 +158,9 @@ export async function POST(request: NextRequest) {
     // Falha também custa. Sem usage na resposta, estima pelo tamanho da chamada.
     await registrarGeracao({
       tipo: "texto",
+      etapa: "cadastro",
       modelo: TEXT_PROMPT_BUILDER_MODEL,
-      custoUsd: custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 3000 + novas.length * 800, 600),
+      custoUsd: custoDaFalha(e, custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 3000 + novas.length * 800, 600)),
       usageRaw: { estimado: true, cadastro: sessao },
       duracaoMs: Date.now() - inicio,
       sucesso: false,

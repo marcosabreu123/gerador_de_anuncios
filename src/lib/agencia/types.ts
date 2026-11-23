@@ -1,5 +1,6 @@
 import type { LeituraDasReferencias } from "@/lib/ai/ler-referencias";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
+import type { CustoPorCategoria } from "./custo-por-etapa";
 import type { ObjetivoArte, TextoObrigatorio } from "./objetivos";
 import type { SituacaoCliente } from "./situacao-cliente";
 
@@ -247,6 +248,17 @@ export interface BriefingPecaManual {
   // recebe instrução de buscar uma direção criativa diferente das irmãs.
   variacao: number;
   total: number;
+  // Lâmina de carrossel (ver carrossel.ts). O prompt desta peça é o conceito e a
+  // parte do roteiro desta lâmina; o roteiro inteiro fica aqui, para o diretor
+  // saber o que as outras lâminas dizem e não repetir.
+  carrossel?: LaminaCarrossel;
+}
+
+export interface LaminaCarrossel {
+  // De 1 a total. A 1 é a capa: as outras só saem depois dela e seguem o visual dela.
+  lamina: number;
+  total: number;
+  roteiro: string;
 }
 
 export interface Pedido {
@@ -261,6 +273,10 @@ export interface Pedido {
   criado_por: string | null;
   aprovado_em: string | null;
   concluido_em: string | null;
+  // Dia em que o cliente precisa da arte (AAAA-MM-DD). Nulo é sem prazo.
+  prazo: string | null;
+  // As peças são as lâminas de um carrossel, na ordem.
+  carrossel: boolean;
   created_at: string;
 }
 
@@ -286,6 +302,9 @@ export interface Peca {
 
 export type TipoGeracao = "imagem" | "texto" | "transcricao" | "edicao";
 
+// Para onde foi o custo de cada chamada (ver schema-prazos-carrossel.sql).
+export type EtapaCusto = "cadastro" | "audio" | "briefing" | "leitura" | "criacao" | "refacao";
+
 // Uma linha por chamada de API — inclusive as que falharam, porque falha
 // também custa e precisa aparecer no rateio.
 export interface Geracao {
@@ -294,6 +313,8 @@ export interface Geracao {
   pedido_id: string | null;
   cliente_id: string | null;
   tipo: TipoGeracao;
+  // Nula só se a linha entrou antes de existir a coluna e o SQL ainda não rodou.
+  etapa: EtapaCusto | null;
   modelo: string;
   qualidade: string | null;
   tamanho: string | null;
@@ -346,6 +367,8 @@ export interface ResumoCustoCliente {
   geracoes_por_arte: number;
   // Custo de geração: tudo que a OpenAI cobrou pelas chamadas do cliente.
   custo_brl: number;
+  // O mesmo custo separado pelo que gerou o gasto: criação, refação, falha, briefing...
+  custo_por_categoria: CustoPorCategoria;
   receita_brl: number;
   margem_brl: number;
   // Créditos para usar hoje. Nulo para cliente em teste, que não usa crédito.

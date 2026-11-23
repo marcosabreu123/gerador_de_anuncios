@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
+import { MAX_LAMINAS } from "./carrossel";
 import { pedidoDosCampos, type ObjetivoArte } from "./objetivos";
 import { operadorEscreveu, type BriefingPecaManual, type ModoImagemEnviada, type Pedido } from "./types";
 
@@ -20,6 +21,8 @@ export interface PedidoParaRepetir {
   // Os campos do objetivo como a tela guarda: { produto: "...", preco: "..." }.
   campos: Record<string, string>;
   arteDeEvento: boolean;
+  // Carrossel: o texto é o roteiro inteiro e a quantidade, o número de lâminas.
+  carrossel: boolean;
 }
 
 // O pedido antigo como estava: o texto do operador e os controles da primeira peça.
@@ -38,6 +41,7 @@ export async function pedidoParaRepetir(
   if (!pedido || !primeira) return null;
 
   const texto = pedido.pedido_original ?? primeira.prompt ?? "";
+  const carrossel = Boolean(pedido.carrossel || primeira.carrossel);
   const objetivo = primeira.objetivo ?? "livre";
   const obrigatorios = primeira.obrigatorios ?? [];
   // Pedido feito só pelos campos: o texto foi montado com eles e voltaria repetido.
@@ -49,7 +53,7 @@ export async function pedidoParaRepetir(
     // As adaptações de "Outro formato" não foram pedidas na tela: não contam.
     quantidade: Math.min(
       Math.max((pecas ?? []).filter((p) => !(p.briefing as BriefingPecaManual | null)?.adaptadaDe).length, 1),
-      4,
+      carrossel ? MAX_LAMINAS : 4,
     ),
     // Um ajuste pode ter trocado o formato depois: vale o da primeira versão.
     formato: primeira.versoes?.[0]?.formato ?? primeira.formato ?? "feed-4-5",
@@ -62,5 +66,6 @@ export async function pedidoParaRepetir(
     objetivo,
     campos: Object.fromEntries(obrigatorios.map((t) => [t.campo, t.valor])),
     arteDeEvento: primeira.arteDeEvento === true,
+    carrossel,
   };
 }

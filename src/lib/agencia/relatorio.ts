@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
+import { todasAsLinhas } from "@/lib/supabase/todas-as-linhas";
 import { hojeSP } from "@/lib/datas";
 import { imagensDisponiveis } from "./cobrancas";
+import { categoriaDaGeracao, custoVazio, juntarCustos, type CustoPorCategoria } from "./custo-por-etapa";
 import { diasDesde, situacaoDoCliente, ultimosPedidos } from "./situacao-cliente";
 import type { ResumoCustoCliente } from "./types";
 
@@ -76,24 +78,37 @@ export async function relatorioDoMes(periodo: PeriodoRelatorio): Promise<Relator
     ultimos,
   ] = await Promise.all([
     supabase.from("clientes").select("id, nome, ativo, em_teste, created_at"),
-    supabase
-      .from("geracoes")
-      .select("cliente_id, custo_brl, tipo")
-      .gte("created_at", periodo.inicio)
-      .lte("created_at", periodo.fim),
+    // Em páginas: um mês de 20 a 50 clientes passa das 1000 linhas que uma consulta traz.
+    todasAsLinhas((de, ate) =>
+      supabase
+        .from("geracoes")
+        .select("cliente_id, custo_brl, tipo, etapa, sucesso, peca_id")
+        .gte("created_at", periodo.inicio)
+        .lte("created_at", periodo.fim)
+        .order("id")
+        .range(de, ate),
+    ),
     // Feitas no mês: dão o que ainda está sem aprovação.
-    supabase
-      .from("pecas")
-      .select("cliente_id, status")
-      .gte("created_at", periodo.inicio)
-      .lte("created_at", periodo.fim),
+    todasAsLinhas((de, ate) =>
+      supabase
+        .from("pecas")
+        .select("cliente_id, status")
+        .gte("created_at", periodo.inicio)
+        .lte("created_at", periodo.fim)
+        .order("id")
+        .range(de, ate),
+    ),
     // Aprovadas no mês, mesmo que feitas antes: é a aprovação que gasta crédito.
-    supabase
-      .from("pecas")
-      .select("cliente_id, aprovada_em")
-      .eq("status", "aprovada")
-      .gte("aprovada_em", periodo.inicio)
-      .lte("aprovada_em", periodo.fim),
+    todasAsLinhas((de, ate) =>
+      supabase
+        .from("pecas")
+        .select("cliente_id, aprovada_em")
+        .eq("status", "aprovada")
+        .gte("aprovada_em", periodo.inicio)
+        .lte("aprovada_em", periodo.fim)
+        .order("id")
+        .range(de, ate),
+    ),
     // Receita entra no mês em que foi paga, não no mês em que foi lançada: um
     // plano lançado em aberto e pago no mês seguinte é receita do seguinte.
     supabase
@@ -102,7 +117,15 @@ export async function relatorioDoMes(periodo: PeriodoRelatorio): Promise<Relator
       .eq("status", "confirmado")
       .gte("pago_em", periodo.inicio)
       .lte("pago_em", periodo.fim),
-    supabase.from("pedidos").select("cliente_id").gte("created_at", periodo.inicio).lte("created_at", periodo.fim),
+    todasAsLinhas((de, ate) =>
+      supabase
+        .from("pedidos")
+        .select("cliente_id")
+        .gte("created_at", periodo.inicio)
+        .lte("created_at", periodo.fim)
+        .order("id")
+        .range(de, ate),
+    ),
     // Créditos de hoje: o saldo é agora, não do mês.
     supabase.from("pacotes").select("cliente_id, status, validade, qtd_imagens, qtd_usadas"),
     ultimosPedidos(supabase),
@@ -132,6 +155,7 @@ export async function relatorioDoMes(periodo: PeriodoRelatorio): Promise<Relator
       geracoes: 0,
       geracoes_por_arte: 0,
       custo_brl: 0,
+      custo_por_categoria: custoVazio(),
       receita_brl: 0,
       margem_brl: 0,
       creditos: emTeste ? null : imagensDisponiveis(pacotesPor.get(c.id) ?? [], hoje),
@@ -147,6 +171,7 @@ export async function relatorioDoMes(periodo: PeriodoRelatorio): Promise<Relator
     // marcava 2,0 (um prompt + uma imagem) e parecia retrabalho.
     if (g.tipo === "imagem") alvo.geracoes += 1;
     alvo.custo_brl += Number(g.custo_brl ?? 0);
+    alvo.custo_por_categoria[categoriaDaGeracao(g)] += Number(g.custo_brl ?? 0);
   }
 
   for (const p of feitas ?? []) {
@@ -206,6 +231,8 @@ export interface TotaisPeriodo {
   pedidos: number;
   // Todo o custo de geração do mês dividido pelas artes aprovadas no mês.
   custo_por_arte_aprovada: number;
+  // O custo do mês separado pelo que gerou o gasto (ver custo-por-etapa.ts).
+  custo_por_categoria: CustoPorCategoria;
 }
 
 export function totalizar(resumos: ResumoCustoCliente[]): TotaisPeriodo {
@@ -219,8 +246,10 @@ export function totalizar(resumos: ResumoCustoCliente[]): TotaisPeriodo {
     aguardando: 0,
     geracoes: 0,
     pedidos: 0,
+    categorias: custoVazio(),
   };
   for (const r of resumos) {
+    t.categorias = juntarCustos(t.categorias, r.custo_por_categoria);
     t.custo += r.custo_brl;
     t.aprovadas += r.artes_aprovadas;
     t.geracoes += r.geracoes;
@@ -247,5 +276,6 @@ export function totalizar(resumos: ResumoCustoCliente[]): TotaisPeriodo {
     geracoes: t.geracoes,
     pedidos: t.pedidos,
     custo_por_arte_aprovada: t.aprovadas > 0 ? t.custo / t.aprovadas : 0,
+    custo_por_categoria: t.categorias,
   };
 }

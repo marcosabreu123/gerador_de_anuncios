@@ -394,6 +394,10 @@ export interface ContextoPeca {
   // O visual segue o evento ou a tendência do pedido, e não a identidade do cliente.
   // Quem chama já manda a identidade sem cores e sem a leitura das referências.
   arteDeEvento?: boolean;
+  // Lâmina de carrossel. O pedido traz o conceito e a parte desta lâmina; as
+  // outras vêm só como contexto. Da segunda em diante, a capa pronta vai em data
+  // URL para o diretor ver o visual que esta lâmina continua.
+  carrossel?: { lamina: number; total: number; outras: string; capa?: string };
 }
 
 export interface ResultadoDiretorArte {
@@ -456,6 +460,26 @@ Olhe a imagem e entenda por que ela veio. Se o pedido disser o que aproveitar de
 Títulos, frases, preços, ofertas e chamadas da imagem ficam de fora, a não ser que o pedido peça. Marca, logo ou produto de outra empresa nunca entram.
 
 Quando a ficha precisar de algo que está na imagem, cite como "the attached reference image": ela também vai para o gerador.`;
+
+// O carrossel é uma publicação só: cada lâmina é uma peça, mas o leitor passa de
+// uma para a outra, e elas precisam parecer feitas juntas.
+function carrosselEmTexto(c: NonNullable<ContextoPeca["carrossel"]>): string {
+  const papel =
+    c.lamina === 1
+      ? "Esta é a capa: ela abre o carrossel e define o visual de todas as lâminas. Faça um gancho que dá vontade de passar para o lado, e escolha um sistema visual que as próximas lâminas consigam repetir: a mesma paleta, o mesmo fundo, o mesmo estilo de letra e a logo sempre no mesmo canto."
+      : c.lamina === c.total
+        ? "Esta é a última lâmina: ela fecha o carrossel."
+        : "Esta é uma lâmina do meio: ela continua a anterior.";
+  return [
+    `ESTA PEÇA É A LÂMINA ${c.lamina} DE ${c.total} DE UM CARROSSEL. ${papel} O pedido acima traz o conceito do carrossel e a parte desta lâmina. Os textos desta lâmina entram exatamente como estão, e nenhum texto das outras lâminas entra nela. O cabeçalho "Lâmina ${c.lamina} de ${c.total}" e o papel da lâmina só organizam o roteiro e não aparecem na arte.`,
+    c.capa
+      ? 'A IMAGEM ANEXADA É A CAPA DESTE CARROSSEL, JÁ PRONTA. Esta lâmina segue o mesmo sistema visual dela: paleta, fundo, estilo da tipografia, tratamento da imagem, elementos gráficos, margens e a posição e o tamanho da logo. Personagem, produto e cenário que aparecem na capa voltam iguais quando esta lâmina os mostra. A composição é desta lâmina, pensada para o conteúdo dela. Na ficha, diga que a arte segue o visual da primeira lâmina anexada ("the attached first slide"), que também vai para o gerador.'
+      : null,
+    c.outras.trim() ? `AS OUTRAS LÂMINAS DO CARROSSEL (só contexto, para não repetir; nenhum texto delas entra nesta peça):\n${c.outras.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 // Sem a data, o modelo chuta o ano: duas artes de Ano Novo saíram com "Que 2025
 // seja..." e "Que 2026 seja...", em novembro de 2026, mesmo com a regra proibindo.
@@ -567,10 +591,14 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
     materiaisEmTexto(ctx),
     ctx.arteAntiga ? arteAntigaEmTexto(ctx.arteAntiga, ctx.operadorEscreveu ?? true) : null,
     ctx.imagemDoPedido ? REFERENCIA_DO_PEDIDO : null,
+    ctx.carrossel ? carrosselEmTexto(ctx.carrossel) : null,
     variacao,
   ]
     .filter(Boolean)
     .join("\n\n");
+
+  // A referência do pedido vem antes da capa: é nessa ordem que os textos acima as citam.
+  const imagens = [ctx.imagemDoPedido, ctx.carrossel?.capa].filter((url): url is string => Boolean(url));
 
   // maxRetries 0 porque criarCompletionComRetry já tenta de novo. Somando os
   // retries do SDK, a ficha podia gastar 240s de uma função que vive 120s.
@@ -583,12 +611,13 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
       { role: "system", content: systemDiretorArte(ctx.nicho, ctx.pedido, evento) },
       {
         role: "user",
-        content: ctx.imagemDoPedido
-          ? [
-              { type: "text", text: usuario },
-              { type: "image_url", image_url: { url: ctx.imagemDoPedido, detail: "high" } },
-            ]
-          : usuario,
+        content:
+          imagens.length > 0
+            ? [
+                { type: "text", text: usuario },
+                ...imagens.map((url) => ({ type: "image_url" as const, image_url: { url, detail: "high" as const } })),
+              ]
+            : usuario,
       },
     ],
   });

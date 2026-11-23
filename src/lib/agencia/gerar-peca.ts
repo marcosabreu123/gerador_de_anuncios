@@ -14,10 +14,20 @@ import { lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
 import { imagemParaLeitura, leituraParaDiretor } from "@/lib/ai/ler-referencias";
 import { gerarVariacoes, type EntradaImagem } from "@/lib/ai/openai-image";
 import { IMAGE_MODEL, TAMANHO_POR_FORMATO, qualidadeParaEtapa } from "@/lib/ai/models";
-import { custoImagemPorUso, custoImagemUSD, custoTextoUSD, registrarGeracao } from "./custo";
+import { dividirRoteiro, outrasLaminas } from "./carrossel";
+import { custoDaFalha, custoImagemPorUso, custoImagemUSD, custoTextoUSD, registrarGeracao } from "./custo";
+import { enfileirar } from "./fila";
 import { logosParceirosCitados, mesmoNome } from "./logo-parceiro";
 import { orientacaoDoObjetivo, textosObrigatoriosEmTexto } from "./objetivos";
-import { operadorEscreveu, type BrandKit, type BriefingPecaManual, type Cliente, type Referencia, type VersaoPeca } from "./types";
+import {
+  operadorEscreveu,
+  type BrandKit,
+  type BriefingPecaManual,
+  type Cliente,
+  type EtapaCusto,
+  type Referencia,
+  type VersaoPeca,
+} from "./types";
 import type { Formato } from "@/lib/types";
 
 // Produção de UMA peça, do briefing à imagem salva. Roda no worker da fila
@@ -151,11 +161,13 @@ async function lerArteAntiga(
   arte: EntradaImagem,
   entradas: EntradaImagem[],
   ids: { pecaId: string; pedidoId: string; clienteId: string },
+  etapa: EtapaCusto,
 ): Promise<LeituraDaArte> {
   const inicio = Date.now();
   const { leitura, uso } = await lerArte(arte);
   await registrarGeracao({
     tipo: "texto",
+    etapa,
     modelo: uso.modelo,
     custoUsd: custoTextoUSD(uso.modelo, uso.entrada, uso.saida),
     usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false },
@@ -192,6 +204,9 @@ async function subirImagem(clienteId: string, base64: string): Promise<string> {
 export interface ResultadoGeracaoPeca {
   imagemUrl: string;
   promptUsado: string;
+  // Lâminas do carrossel que entraram na fila porque esta capa ficou pronta. O
+  // worker dispara uma invocação para cada, e elas saem juntas.
+  liberadas: number;
 }
 
 export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
@@ -226,6 +241,10 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   const manual = (peca.briefing ?? {}) as BriefingPecaManual;
   const formato: Formato = manual.formatoNovo ?? manual.formato ?? "feed-4-5";
 
+  // A peça que já tinha arte está sendo refeita: ajuste, nova tentativa ou outra
+  // versão. O custo vai para "refação", o que a agência gastou além da primeira arte.
+  const etapa: EtapaCusto = peca.imagem_url ? "refacao" : "criacao";
+
   // Caminhos possíveis, nesta ordem de precedência:
   //
   // 1. Ajuste — o operador pediu uma mudança numa peça entregue. Edita AQUELA imagem
@@ -245,10 +264,16 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   const transformandoArte = Boolean(urlDeEntrada);
   const novaVersao = !ajustando && transformandoArte && manual.modoTransformacao === "nova_versao_criativa";
 
+  // Lâmina de carrossel criada do zero. Da segunda em diante ela leva a capa pronta,
+  // que dá o visual: por isso a referência de estilo do cliente fica de fora, ela
+  // puxaria a lâmina para outro lado. No ajuste a própria lâmina já é a base.
+  const lamina = !ajustando ? manual.carrossel : undefined;
+  const capa = lamina && lamina.lamina > 1 ? await capaDoCarrossel(peca.pedido_id) : null;
+
   const { entradas, parceiros } = await materiaisDaPeca(manual, referencias, {
     ajustando,
     mudandoFormato,
-    imagemEnviada: transformandoArte || comoReferencia,
+    imagemEnviada: transformandoArte || comoReferencia || Boolean(capa),
   });
 
   let imagemDoPedido: string | undefined;
@@ -262,17 +287,33 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     imagemDoPedido = paraDiretor;
   }
 
+  let capaParaDiretor: string | undefined;
+  if (capa) {
+    const [entrada, paraDiretor] = await Promise.all([
+      baixarComoEntrada(capa, "capa_carrossel"),
+      imagemParaLeitura(capa),
+    ]);
+    if (!entrada || !paraDiretor) throw new Error("Não consegui abrir a capa do carrossel.");
+    entradas.push(entrada);
+    capaParaDiretor = paraDiretor;
+  }
+
   let arteAntiga: LeituraDaArte | undefined;
   if (urlDeEntrada) {
     const papel = mudandoFormato ? "arte_novo_formato" : ajustando ? "base" : "arte_melhorar";
     const base = await baixarComoEntrada(urlDeEntrada, papel);
     if (!base) throw new Error("Não consegui ler a arte usada como base.");
     if (novaVersao) {
-      arteAntiga = await lerArteAntiga(base, entradas, {
-        pecaId: peca.id,
-        pedidoId: peca.pedido_id,
-        clienteId: peca.cliente_id,
-      });
+      arteAntiga = await lerArteAntiga(
+        base,
+        entradas,
+        {
+          pecaId: peca.id,
+          pedidoId: peca.pedido_id,
+          clienteId: peca.cliente_id,
+        },
+        etapa,
+      );
     } else {
       // A arte-base vai na frente: é a referência principal da geração.
       entradas.unshift(base);
@@ -340,6 +381,14 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
             arteAntiga,
             imagemDoPedido,
             logosParceiros: parceiros,
+            carrossel: lamina
+              ? {
+                  lamina: lamina.lamina,
+                  total: lamina.total,
+                  outras: outrasDoRoteiro(lamina.roteiro, lamina.lamina - 1),
+                  capa: capaParaDiretor,
+                }
+              : undefined,
           });
 
   // O novo formato não chama modelo de texto, então não há custo a registrar.
@@ -349,6 +398,7 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     const modeloTexto = uso?.modelo ?? "gpt-5.4";
     await registrarGeracao({
       tipo: "texto",
+      etapa,
       modelo: modeloTexto,
       custoUsd: uso
         ? custoTextoUSD(modeloTexto, uso.entrada, uso.saida)
@@ -377,10 +427,11 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   } catch (e) {
     await registrarGeracao({
       tipo: "imagem",
+      etapa,
       modelo: IMAGE_MODEL,
       qualidade,
       tamanho: TAMANHO_POR_FORMATO[formato],
-      custoUsd: custoImagemUSD(IMAGE_MODEL, qualidade),
+      custoUsd: custoDaFalha(e, custoImagemUSD(IMAGE_MODEL, qualidade)),
       duracaoMs: Date.now() - inicioImagem,
       sucesso: false,
       erro: e instanceof Error ? e.message : String(e),
@@ -393,6 +444,7 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
 
   await registrarGeracao({
     tipo: "imagem",
+    etapa,
     modelo: IMAGE_MODEL,
     qualidade,
     tamanho: TAMANHO_POR_FORMATO[formato],
@@ -436,9 +488,155 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     })
     .eq("id", pecaId);
 
+  // A capa ficou pronta: as lâminas que ainda não têm arte entram na fila agora, com
+  // ela anexada. Na primeira vez são todas; numa capa refeita, só as que falharam
+  // esperando por ela. Antes de encerrar o pedido, senão ele fecharia com as lâminas
+  // paradas.
+  const liberadas = lamina?.lamina === 1 ? await liberarLaminas(peca.pedido_id, peca.id) : 0;
+
   await encerrarPedidoSePronto(peca.pedido_id);
 
-  return { imagemUrl, promptUsado: imagens[0].promptUsado };
+  return { imagemUrl, promptUsado: imagens[0].promptUsado, liberadas };
+}
+
+// O roteiro inteiro está na peça; o diretor recebe as outras lâminas só como contexto.
+function outrasDoRoteiro(roteiro: string, indice: number): string {
+  const dividido = dividirRoteiro(roteiro);
+  return dividido ? outrasLaminas(dividido, indice) : "";
+}
+
+// A capa do carrossel é a lâmina 1 do mesmo pedido. Sem a capa pronta a lâmina não
+// sai: ela seguiria um visual que ainda não existe, e o carrossel ficaria desencontrado.
+async function capaDoCarrossel(pedidoId: string): Promise<string> {
+  const { data } = await createAdminClient()
+    .from("pecas")
+    .select("imagem_url, briefing")
+    .eq("pedido_id", pedidoId)
+    .order("ordem");
+  const capa = (data ?? []).find((p) => {
+    const b = p.briefing as BriefingPecaManual | null;
+    return b?.carrossel?.lamina === 1 && !b.adaptadaDe;
+  });
+  if (!capa?.imagem_url) throw new Error("A capa do carrossel ainda não saiu. As outras lâminas saem depois dela.");
+  return capa.imagem_url as string;
+}
+
+// Põe na fila as lâminas que ainda não têm arte: as que esperavam a capa e as que
+// falharam porque a capa falhou antes (ver marcarPecaComErro no worker).
+//
+// Nunca lança: a capa já foi salva, e um erro aqui faria o worker tentar a capa de
+// novo, pagando outra imagem. Lâmina que ficar sem fila sai pelo "Tentar de novo".
+async function liberarLaminas(pedidoId: string, capaId: string): Promise<number> {
+  try {
+    return await porNaFilaAsLaminas(pedidoId, capaId);
+  } catch (e) {
+    console.error("[carrossel] lâminas não entraram na fila:", e);
+    return 0;
+  }
+}
+
+async function porNaFilaAsLaminas(pedidoId: string, capaId: string): Promise<number> {
+  const supabase = createAdminClient();
+  const { data: irmas } = await supabase
+    .from("pecas")
+    .select("id, status, briefing")
+    .eq("pedido_id", pedidoId)
+    .neq("id", capaId)
+    .is("imagem_url", null)
+    .in("status", ["pendente", "erro"]);
+  const laminas = (irmas ?? []).filter((p) => (p.briefing as BriefingPecaManual | null)?.carrossel);
+  if (laminas.length === 0) return 0;
+
+  // Lâmina que já tem job na fila não ganha outro: geraria duas vezes.
+  const { data: naFila } = await supabase
+    .from("fila_jobs")
+    .select("referencia_id")
+    .in(
+      "referencia_id",
+      laminas.map((p) => p.id),
+    )
+    .in("status", ["pendente", "processando"]);
+  const jaNaFila = new Set((naFila ?? []).map((j) => j.referencia_id as string));
+
+  let liberadas = 0;
+  for (const p of laminas) {
+    if (jaNaFila.has(p.id)) continue;
+    try {
+      await enfileirar("gerar_peca", p.id);
+      await supabase.from("pecas").update({ status: "pendente", erro: null }).eq("id", p.id);
+      liberadas += 1;
+    } catch {
+      // Sem job a lâmina ficaria "Na fila" para sempre. Em erro, o "Tentar de novo" a põe na fila.
+      await supabase
+        .from("pecas")
+        .update({ status: "erro", erro: "Não consegui pôr esta lâmina na fila. Use o Tentar de novo." })
+        .eq("id", p.id);
+    }
+  }
+  return liberadas;
+}
+
+// Rede de segurança do carrossel: lâmina pendente, sem arte e sem job, com a capa
+// pronta há mais de 3 minutos. Só acontece se a liberação falhou logo depois de a
+// capa sair (ver liberarLaminas). Os 3 minutos deixam a liberação normal terminar
+// antes, para nenhuma lâmina ser gerada duas vezes. O worker chama a cada passada;
+// sem lâmina pendente, é uma consulta só.
+export async function religarLaminasParadas(): Promise<number> {
+  try {
+    const supabase = createAdminClient();
+    const { data: pendentes, error } = await supabase
+      .from("pecas")
+      .select("id, pedido_id, carrossel:briefing->carrossel")
+      .eq("status", "pendente")
+      .is("imagem_url", null)
+      .not("briefing->carrossel", "is", null)
+      .limit(50);
+    if (error) throw error;
+    const laminas = (pendentes ?? []).filter((p) => ((p.carrossel as { lamina?: number } | null)?.lamina ?? 1) > 1);
+    if (laminas.length === 0) return 0;
+
+    const { data: capas, error: erroCapas } = await supabase
+      .from("pecas")
+      .select("pedido_id, briefing")
+      .in("pedido_id", [...new Set(laminas.map((p) => p.pedido_id as string))])
+      .not("imagem_url", "is", null);
+    if (erroCapas) throw erroCapas;
+    const limite = Date.now() - 3 * 60_000;
+    const prontasHaTempo = new Set(
+      (capas ?? [])
+        .filter((c) => {
+          const b = c.briefing as BriefingPecaManual | null;
+          if (b?.carrossel?.lamina !== 1 || b.adaptadaDe) return false;
+          const saiu = b.versoes?.at(-1)?.criadaEm;
+          return !saiu || Date.parse(saiu) < limite;
+        })
+        .map((c) => c.pedido_id as string),
+    );
+    const paradas = laminas.filter((p) => prontasHaTempo.has(p.pedido_id as string));
+    if (paradas.length === 0) return 0;
+
+    const { data: naFila, error: erroFila } = await supabase
+      .from("fila_jobs")
+      .select("referencia_id")
+      .in(
+        "referencia_id",
+        paradas.map((p) => p.id as string),
+      )
+      .in("status", ["pendente", "processando"]);
+    if (erroFila) throw erroFila;
+    const comJob = new Set((naFila ?? []).map((j) => j.referencia_id as string));
+
+    let religadas = 0;
+    for (const p of paradas) {
+      if (comJob.has(p.id as string)) continue;
+      await enfileirar("gerar_peca", p.id as string);
+      religadas += 1;
+    }
+    return religadas;
+  } catch (e) {
+    console.error("[carrossel] falha ao religar lâminas paradas:", e);
+    return 0;
+  }
 }
 
 // Peça criada antes de existir a lista começa pela imagem que já tinha.
@@ -493,6 +691,7 @@ async function criarComDiretorArte(
     arteAntiga?: LeituraDaArte;
     imagemDoPedido?: string;
     logosParceiros: string[];
+    carrossel?: { lamina: number; total: number; outras: string; capa?: string };
   },
 ): Promise<{ prompts: string[]; uso?: { modelo: string; entrada: number; saida: number } }> {
   const evento = manual.arteDeEvento === true;
@@ -519,6 +718,7 @@ async function criarComDiretorArte(
       operadorEscreveu: operadorEscreveu(manual.prompt),
       imagemDoPedido: ctx.imagemDoPedido,
       logosParceiros: ctx.logosParceiros,
+      carrossel: ctx.carrossel,
     });
     return { prompts: [r.prompt], uso: r.uso };
   } catch (e) {

@@ -73,6 +73,22 @@ export async function POST(request: NextRequest) {
 
   const briefing = (peca.briefing ?? {}) as BriefingPecaManual;
 
+  // Lâmina de carrossel sem arte segue o visual da capa: sem a capa pronta, ela não
+  // tem o que seguir. A capa, quando sai, já põe as lâminas na fila sozinha.
+  if (briefing.carrossel && briefing.carrossel.lamina > 1 && !peca.imagem_url) {
+    const { data: irmas } = await supabase
+      .from("pecas")
+      .select("imagem_url, briefing")
+      .eq("pedido_id", peca.pedido_id);
+    const capa = (irmas ?? []).find((p) => (p.briefing as BriefingPecaManual | null)?.carrossel?.lamina === 1);
+    if (!capa?.imagem_url) {
+      return NextResponse.json(
+        { error: "Gere a capa primeiro: as outras lâminas saem depois dela, com o mesmo visual." },
+        { status: 409 },
+      );
+    }
+  }
+
   // Formato pedido e imagens anexadas num ajuste que falhou não podem valer para o próximo.
   const semFormatoPendente = { ...briefing };
   delete semFormatoPendente.formatoNovo;

@@ -65,6 +65,7 @@ export const FILTROS_PRODUCAO = [
   "todos",
   "em_producao",
   "para_aprovar",
+  "com_prazo",
   "sem_credito",
   "em_teste",
   "arquivados",

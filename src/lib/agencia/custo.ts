@@ -1,6 +1,7 @@
+import { APIError } from "openai";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { UsoImagem } from "@/lib/ai/openai-image";
-import type { TipoGeracao } from "./types";
+import type { EtapaCusto, TipoGeracao } from "./types";
 
 // Instrumentação de custo. O modelo antigo contava "créditos" do lojista, que
 // é uma unidade comercial — não dizia nada sobre quanto a operação custou de
@@ -74,8 +75,20 @@ export function custoTextoUSD(modelo: string, tokensEntrada: number, tokensSaida
   return (tokensEntrada / 1_000_000) * preco.entrada + (tokensSaida / 1_000_000) * preco.saida;
 }
 
+// Quanto custou uma chamada que falhou. Erro 4xx é a OpenAI recusando antes de
+// processar, como crédito esgotado ou requisição inválida: nada foi cobrado, e
+// lançar a estimativa inventava custo. Em 05/11/2026 duas recusas por saldo zerado
+// entraram como US$ 0,008 cada. O resto (tempo esgotado, erro 5xx, resposta
+// quebrada) pode ter sido processado e cobrado, então vale a estimativa.
+export function custoDaFalha(erro: unknown, estimativaUsd: number): number {
+  return erro instanceof APIError && erro.status !== undefined && erro.status < 500 ? 0 : estimativaUsd;
+}
+
 export interface RegistroGeracao {
   tipo: TipoGeracao;
+  // Para onde foi o custo (ver schema-prazos-carrossel.sql). Obrigatória: chamada
+  // sem etapa some do detalhamento do Painel e do cliente.
+  etapa: EtapaCusto;
   modelo: string;
   qualidade?: string | null;
   tamanho?: string | null;
@@ -102,11 +115,14 @@ export async function registrarGeracao(registro: RegistroGeracao): Promise<void>
   try {
     const supabase = createAdminClient();
     const cambio = cambioAtual();
-    await supabase.from("geracoes").insert({
+    // O insert do Supabase não lança: devolve o erro. Sem olhar, uma coluna que
+    // falta no banco apagaria o registro de custo sem deixar rastro no log.
+    const { error } = await supabase.from("geracoes").insert({
       peca_id: registro.pecaId ?? null,
       pedido_id: registro.pedidoId ?? null,
       cliente_id: registro.clienteId ?? null,
       tipo: registro.tipo,
+      etapa: registro.etapa,
       modelo: registro.modelo,
       qualidade: registro.qualidade ?? null,
       tamanho: registro.tamanho ?? null,
@@ -118,6 +134,7 @@ export async function registrarGeracao(registro: RegistroGeracao): Promise<void>
       sucesso: registro.sucesso !== false,
       erro: registro.erro ?? null,
     });
+    if (error) console.error("[custo] o banco recusou o registro da geração:", error.message);
   } catch (e) {
     console.error("[custo] falha ao registrar geração (seguindo mesmo assim):", e);
   }
@@ -138,7 +155,7 @@ export async function medirERegistrar<T>(
   } catch (e) {
     await registrarGeracao({
       ...base,
-      custoUsd,
+      custoUsd: custoDaFalha(e, custoUsd),
       duracaoMs: Date.now() - inicio,
       sucesso: false,
       erro: e instanceof Error ? e.message : String(e),

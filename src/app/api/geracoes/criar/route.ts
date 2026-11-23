@@ -1,6 +1,15 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { materiaisDisponiveis, tituloDoPedido } from "@/lib/ai/agente-pedido";
+import {
+  MAX_LAMINAS,
+  MIN_LAMINAS,
+  dividirRoteiro,
+  promptDaLamina,
+  resumoDoRoteiro,
+  tituloDaLamina,
+  type RoteiroCarrossel,
+} from "@/lib/agencia/carrossel";
 import { enfileirar } from "@/lib/agencia/fila";
 import {
   lerTextosObrigatorios,
@@ -9,7 +18,9 @@ import {
   type ObjetivoArte,
 } from "@/lib/agencia/objetivos";
 import { bloqueioDeGeracao, saldoDoCliente } from "@/lib/agencia/pacotes";
+import { levarCustoDoRascunho, rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
+import { diaValido, hojeSP } from "@/lib/datas";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
 import {
   PEDIDO_SEM_TEXTO,
@@ -75,6 +86,10 @@ export async function POST(request: NextRequest) {
   // Os campos do objetivo como vieram da tela: { produto: "...", preco: "..." }.
   let camposBrutos: unknown = {};
   let arteDeEvento = false;
+  // Dia em que o cliente precisa da arte. Vazio é sem prazo.
+  let prazoBruto = "";
+  let carrossel = false;
+  let rascunho: string | null = null;
 
   const contentType = request.headers.get("content-type") ?? "";
 
@@ -94,11 +109,14 @@ export async function POST(request: NextRequest) {
       objetivo = objetivoValido(form.get("objetivo"));
       camposBrutos = JSON.parse(String(form.get("campos") ?? "{}"));
       arteDeEvento = form.get("arteDeEvento") === "true";
+      prazoBruto = String(form.get("prazo") ?? "");
+      carrossel = form.get("carrossel") === "true";
+      rascunho = rascunhoValido(form.get("rascunho"));
 
       const audio = form.get("audio");
       if (audio instanceof File && audio.size > 0) {
         origem = "audio";
-        prompt = await transcreverPedido(audio, clienteId);
+        prompt = await transcreverPedido(audio, clienteId, rascunho);
       } else {
         prompt = String(form.get("prompt") ?? "");
       }
@@ -118,6 +136,9 @@ export async function POST(request: NextRequest) {
       objetivo = objetivoValido(body.objetivo);
       camposBrutos = body.campos ?? {};
       arteDeEvento = body.arteDeEvento === true;
+      prazoBruto = String(body.prazo ?? "");
+      carrossel = body.carrossel === true;
+      rascunho = rascunhoValido(body.rascunho);
     }
   } catch {
     return NextResponse.json({ error: "Requisição inválida." }, { status: 400 });
@@ -143,7 +164,38 @@ export async function POST(request: NextRequest) {
   if (!prompt.trim() && modoTransformacao !== "referencia") {
     prompt = PEDIDO_SEM_TEXTO[modoTransformacao];
   }
-  if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > MAX_IMAGENS_POR_PEDIDO) {
+  // O prazo é um dia do calendário de São Paulo, como o vencimento do plano.
+  const prazo = prazoBruto ? diaValido(prazoBruto) : null;
+  if (prazoBruto && !prazo) return NextResponse.json({ error: "Prazo inválido." }, { status: 400 });
+  if (prazo && prazo < hojeSP()) {
+    return NextResponse.json({ error: "Esse prazo já passou. Escolha hoje ou um dia à frente." }, { status: 400 });
+  }
+
+  // O carrossel sai do roteiro: cada lâmina vira uma peça. Sem o roteiro dividido, a
+  // tela monta antes de gerar (ver carrossel.ts).
+  let roteiro: RoteiroCarrossel | null = null;
+  if (carrossel) {
+    if (arteBaseUrl && modoTransformacao !== "referencia") {
+      return NextResponse.json(
+        { error: "No carrossel, a imagem enviada vale só como referência." },
+        { status: 400 },
+      );
+    }
+    roteiro = dividirRoteiro(prompt);
+    if (!roteiro) {
+      return NextResponse.json(
+        { error: "Monte o roteiro das lâminas antes de gerar o carrossel.", transcricao: origem === "audio" ? prompt : undefined },
+        { status: 400 },
+      );
+    }
+    if (roteiro.laminas.length > MAX_LAMINAS) {
+      return NextResponse.json(
+        { error: `O carrossel vai de ${MIN_LAMINAS} a ${MAX_LAMINAS} lâminas. Este roteiro tem ${roteiro.laminas.length}.` },
+        { status: 400 },
+      );
+    }
+    quantidade = roteiro.laminas.length;
+  } else if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > MAX_IMAGENS_POR_PEDIDO) {
     return NextResponse.json(
       { error: `A quantidade precisa ser de 1 a ${MAX_IMAGENS_POR_PEDIDO}.` },
       { status: 400 },
@@ -201,51 +253,78 @@ export async function POST(request: NextRequest) {
       .from("pedidos")
       .insert({
         cliente_id: clienteId,
-        titulo: tituloDoPedido(prompt, quantidade),
+        titulo: roteiro
+          ? `Carrossel de ${quantidade} lâminas: ${tituloDoPedido(resumoDoRoteiro(roteiro), 1)}`
+          : tituloDoPedido(prompt, quantidade),
         pedido_original: prompt,
         origem,
         status: "processando",
         criado_por: user.id,
         aprovado_em: new Date().toISOString(),
+        prazo,
+        carrossel: Boolean(roteiro),
       })
       .select("id")
       .single();
     if (erroPedido || !pedido) throw new Error("Falha ao registrar o pedido.");
 
+    // O áudio e o "Melhorar minha ideia" deste formulário passam a ser deste pedido.
+    if (rascunho) await levarCustoDoRascunho(rascunho, clienteId, pedido.id);
+
+    const comum = {
+      formato,
+      estilo,
+      intensidade,
+      tipoImagem,
+      ...(produtoDoCliente ? { produtoRefId } : {}),
+      ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
+      ...(objetivo !== "livre" ? { objetivo } : {}),
+      ...(arteDeEvento ? { arteDeEvento } : {}),
+    };
     const pecas: { pedido_id: string; cliente_id: string; ordem: number; titulo: string; briefing: BriefingPecaManual; status: string }[] =
       Array.from({ length: quantidade }, (_, i) => ({
         pedido_id: pedido.id,
         cliente_id: clienteId,
         ordem: i,
-        titulo: quantidade > 1 ? `Variação ${i + 1}` : "Arte",
-        briefing: {
-          prompt,
-          formato,
-          estilo,
-          intensidade,
-          tipoImagem,
-          variacao: i,
-          total: quantidade,
-          ...(produtoDoCliente ? { produtoRefId } : {}),
-          ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
-          ...(objetivo !== "livre" ? { objetivo } : {}),
-          ...(obrigatorios.length > 0 ? { obrigatorios } : {}),
-          ...(arteDeEvento ? { arteDeEvento } : {}),
-        },
+        titulo: roteiro
+          ? tituloDaLamina(i, quantidade, roteiro.laminas[i])
+          : quantidade > 1
+            ? `Variação ${i + 1}`
+            : "Arte",
+        // No carrossel os textos dos campos já estão no roteiro, cada um na lâmina
+        // dele: como obrigatórios, entrariam em todas as lâminas.
+        briefing: roteiro
+          ? {
+              ...comum,
+              prompt: promptDaLamina(roteiro, i),
+              variacao: 0,
+              total: 1,
+              carrossel: { lamina: i + 1, total: quantidade, roteiro: prompt },
+            }
+          : {
+              ...comum,
+              prompt,
+              variacao: i,
+              total: quantidade,
+              ...(obrigatorios.length > 0 ? { obrigatorios } : {}),
+            },
         status: "pendente",
       }));
 
-    const { data: criadas, error: erroPecas } = await supabase.from("pecas").insert(pecas).select("id");
+    const { data: criadas, error: erroPecas } = await supabase.from("pecas").insert(pecas).select("id, ordem");
     if (erroPecas || !criadas?.length) throw new Error("Falha ao criar as peças.");
 
-    for (const peca of criadas) {
+    // No carrossel só a capa entra na fila agora: as outras lâminas seguem o visual
+    // dela e entram quando ela fica pronta (ver gerar-peca.ts).
+    const naFila = roteiro ? criadas.filter((p) => p.ordem === 0) : criadas;
+    for (const peca of naFila) {
       await enfileirar("gerar_peca", peca.id);
     }
 
     // Cutuca o worker para começar agora, sem esperar o próximo tique do
     // cron. Se falhar, a tela do pedido insiste e o cron pega em até um
     // minuto — por isso não é erro.
-    dispararWorker(request, criadas.length);
+    dispararWorker(request, naFila.length);
 
     return NextResponse.json({
       pedidoId: pedido.id,

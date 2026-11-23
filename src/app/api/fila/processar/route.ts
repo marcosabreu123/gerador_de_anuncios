@@ -1,8 +1,9 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { concluirJob, destravarJobsAbandonados, falharJob, reservarProximoJob } from "@/lib/agencia/fila";
-import { encerrarPedidoSePronto, gerarPeca } from "@/lib/agencia/gerar-peca";
+import { encerrarPedidoSePronto, gerarPeca, religarLaminasParadas } from "@/lib/agencia/gerar-peca";
+import type { BriefingPecaManual } from "@/lib/agencia/types";
 
 export const runtime = "nodejs";
 // 120s é o teto que este projeto aceita: medido em produção, 300 fazia a
@@ -36,6 +37,9 @@ export async function POST(request: NextRequest) {
     await marcarPecaComErro(job.referencia_id, true, "A geração foi interrompida em todas as tentativas.");
   }
   const processados: { jobId: string; tipo: string; ok: boolean; erro?: string }[] = [];
+  // Lâminas de carrossel que entraram na fila porque a capa ficou pronta. As que
+  // ficaram paradas numa liberação que falhou entram aqui também.
+  let liberadas = await religarLaminasParadas();
 
   // A primeira iteração sempre roda: com o orçamento apertado de 120s, a
   // checagem de tempo sozinha nunca liberaria nem uma peça, e a fila ficaria
@@ -48,7 +52,7 @@ export async function POST(request: NextRequest) {
 
     try {
       if (job.tipo === "gerar_peca") {
-        await gerarPeca(job.referencia_id);
+        liberadas += (await gerarPeca(job.referencia_id)).liberadas;
       } else {
         throw new Error(`Tipo de job desconhecido: ${job.tipo}`);
       }
@@ -62,6 +66,9 @@ export async function POST(request: NextRequest) {
       processados.push({ jobId: job.id, tipo: job.tipo, ok: false, erro });
     }
   }
+
+  // As lâminas saem juntas, uma invocação para cada, como as peças de um pedido novo.
+  if (liberadas > 0) dispararWorker(request, liberadas);
 
   return NextResponse.json({
     destravados: religados,
@@ -82,7 +89,7 @@ async function marcarPecaComErro(pecaId: string, definitivo: boolean, erro: stri
     const supabase = createAdminClient();
     const { data: peca } = await supabase
       .from("pecas")
-      .select("pedido_id, imagem_url")
+      .select("pedido_id, imagem_url, briefing")
       .eq("id", pecaId)
       .maybeSingle();
     if (!peca) return;
@@ -102,10 +109,50 @@ async function marcarPecaComErro(pecaId: string, definitivo: boolean, erro: stri
         .eq("id", pecaId);
     }
 
+    // A capa do carrossel não saiu: as outras lâminas, que esperavam por ela, não têm
+    // como sair. Ficam em erro para o pedido fechar, e "Tentar de novo" na capa as
+    // põe de volta na fila quando ela ficar pronta (ver liberarLaminas).
+    if (definitivo && !peca.imagem_url && (peca.briefing as BriefingPecaManual | null)?.carrossel?.lamina === 1) {
+      const { data: irmas } = await supabase
+        .from("pecas")
+        .select("id, briefing")
+        .eq("pedido_id", peca.pedido_id)
+        .eq("status", "pendente")
+        .is("imagem_url", null);
+      const esperando = (irmas ?? [])
+        .filter((p) => (p.briefing as BriefingPecaManual | null)?.carrossel)
+        .map((p) => p.id as string);
+      if (esperando.length > 0) {
+        await supabase
+          .from("pecas")
+          .update({ status: "erro", erro: "A capa não saiu. Tente a capa de novo: esta lâmina sai depois dela." })
+          .in("id", esperando);
+      }
+    }
+
     if (definitivo) await encerrarPedidoSePronto(peca.pedido_id);
   } catch (e) {
     console.error("[fila] falha ao marcar peça com erro:", e);
   }
+}
+
+// Mesma cutucada de /api/geracoes/criar: uma invocação por peça, dentro de after()
+// para sobreviver ao fim desta resposta. Se não sair, o cron e a tela do pedido
+// pegam as lâminas em até um minuto.
+function dispararWorker(request: NextRequest, invocacoes: number) {
+  const base = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(request.url).origin;
+  const segredo = process.env.CRON_SECRET;
+  after(async () => {
+    await Promise.all(
+      Array.from({ length: invocacoes }, () =>
+        fetch(`${base}/api/fila/processar`, {
+          method: "POST",
+          headers: segredo ? { authorization: `Bearer ${segredo}` } : {},
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {}),
+      ),
+    );
+  });
 }
 
 // Aceita duas origens: o cron da Vercel (Bearer CRON_SECRET) e um operador

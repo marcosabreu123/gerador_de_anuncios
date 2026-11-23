@@ -14,6 +14,7 @@ import {
   MAX_IMAGENS_AJUSTE,
   formatarBRL,
   type BriefingPecaManual,
+  type LaminaCarrossel,
   type Peca,
   type VersaoPeca,
 } from "@/lib/agencia/types";
@@ -35,6 +36,22 @@ function versoesDa(peca: Peca): VersaoPeca[] {
 
 function formatoDa(peca: Peca): Formato {
   return (peca.briefing as BriefingPecaManual | null)?.formato ?? "feed-4-5";
+}
+
+// A lâmina de carrossel que a peça é. As peças do "Outro formato" não são lâminas.
+function laminaDa(peca: Peca): LaminaCarrossel | undefined {
+  return (peca.briefing as BriefingPecaManual | null)?.carrossel;
+}
+
+// Uma por vez e numeradas, para saírem na ordem de publicar. O navegador pode pedir
+// uma vez para permitir vários downloads.
+async function baixarLaminas(laminas: Peca[]) {
+  const ordenadas = [...laminas].sort((a, b) => (laminaDa(a)?.lamina ?? 0) - (laminaDa(b)?.lamina ?? 0));
+  for (const peca of ordenadas) {
+    if (!peca.imagem_url) continue;
+    const numero = String(laminaDa(peca)?.lamina ?? peca.ordem + 1).padStart(2, "0");
+    await baixarArte(peca.imagem_url, `lamina-${numero}.png`);
+  }
 }
 
 const TODOS_FORMATOS = Object.keys(FORMATOS) as Formato[];
@@ -83,7 +100,15 @@ export default function PecasDoPedido({
   const clienteId = pecas[0]?.cliente_id;
 
   const emAndamento = pecas.some((p) => p.status === "pendente" || p.status === "gerando");
-  const paradas = pecas.filter((p) => p.status === "pendente").length;
+  // No carrossel, as lâminas depois da capa só entram na fila quando ela fica pronta
+  // (ver gerar-peca.ts). Até lá estão pendentes, mas cutucar o worker por elas é à toa.
+  const laminas = pecas.filter((p) => laminaDa(p));
+  const capaPronta = laminas.some((p) => laminaDa(p)?.lamina === 1 && Boolean(p.imagem_url));
+  const esperandoCapa = (p: Peca) =>
+    !capaPronta && p.status === "pendente" && !p.imagem_url && (laminaDa(p)?.lamina ?? 1) > 1;
+  const paradas = pecas.filter((p) => p.status === "pendente" && !esperandoCapa(p)).length;
+  // Carrossel inteiro pronto: as lâminas saem juntas, na ordem, para publicar.
+  const laminasProntas = laminas.length > 0 && laminas.every((p) => p.imagem_url);
 
   // Só fica atualizando enquanto há trabalho em curso: lote concluído não
   // precisa de polling consumindo requisição à toa.
@@ -252,6 +277,18 @@ export default function PecasDoPedido({
         </p>
       )}
 
+      {laminasProntas && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px] text-[var(--muted)]">
+            Carrossel de {laminas.length} lâminas, na ordem de publicação.
+          </p>
+          <button type="button" onClick={() => baixarLaminas(laminas)} className="btn btn-outline btn-sm">
+            <Download size={14} aria-hidden="true" />
+            Baixar as {laminas.length} lâminas
+          </button>
+        </div>
+      )}
+
       {/* Um só para todas as peças: quem abre é o botão "Anexar imagem" do ajuste. */}
       <input
         ref={inputAnexo}
@@ -295,10 +332,16 @@ export default function PecasDoPedido({
               <div
                 className={`w-full aspect-[4/5] rounded-[10px] flex items-center justify-center ${
                   unica ? "lg:w-[400px]" : ""
-                } ${peca.status === "erro" ? "bg-[var(--surface-muted)]" : "esqueleto"}`}
+                } ${peca.status === "erro" || esperandoCapa(peca) ? "bg-[var(--surface-muted)]" : "esqueleto"}`}
               >
                 <span className="text-sm text-[var(--muted)]">
-                  {peca.status === "erro" ? "Falhou" : peca.status === "gerando" ? "Gerando…" : "Na fila…"}
+                  {peca.status === "erro"
+                    ? "Falhou"
+                    : peca.status === "gerando"
+                      ? "Gerando…"
+                      : esperandoCapa(peca)
+                        ? "Sai depois da capa"
+                        : "Na fila…"}
                 </span>
               </div>
             )}
@@ -307,7 +350,8 @@ export default function PecasDoPedido({
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-medium text-sm truncate" title={peca.titulo ?? undefined}>
-                    {peca.ordem + 1}. {peca.titulo}
+                    {/* A lâmina já traz o número no título: "Lâmina 2 de 4 · O problema". */}
+                    {laminaDa(peca) ? peca.titulo : `${peca.ordem + 1}. ${peca.titulo}`}
                   </p>
                   <SeloStatus status={peca.status} />
                 </div>

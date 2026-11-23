@@ -26,6 +26,8 @@ export interface ClienteCard {
   temPedidoEmAndamento: boolean;
   // Plano vencendo, vencido ou faltando, e pagamento em aberto. Vazio para o colaborador.
   cobranca: SeloCard[];
+  // O prazo mais perto entre os pedidos ainda sem entrega. Nulo é nenhum com prazo.
+  prazo: { rotulo: string; tom: string; dias: number; pedidos: number } | null;
 }
 
 const SELO_SITUACAO: Partial<Record<SituacaoCliente, SeloCard>> = {
@@ -38,13 +40,14 @@ const ROTULO_FILTRO: Record<FiltroProducao, string> = {
   todos: "Todos",
   em_producao: "Em produção",
   para_aprovar: "Para aprovar",
+  com_prazo: "Com prazo",
   sem_credito: "Sem crédito",
   em_teste: "Em teste",
   arquivados: "Arquivados",
 };
 
 // Some da fila de chips quando não tem ninguém, a não ser que esteja escolhido.
-const SO_COM_CLIENTES: FiltroProducao[] = ["em_teste", "arquivados"];
+const SO_COM_CLIENTES: FiltroProducao[] = ["com_prazo", "em_teste", "arquivados"];
 
 function passaNoFiltro(c: ClienteCard, filtro: FiltroProducao): boolean {
   // Arquivado só aparece em "Arquivados": cliente que saiu não ocupa a grade de
@@ -56,6 +59,8 @@ function passaNoFiltro(c: ClienteCard, filtro: FiltroProducao): boolean {
       return c.temPedidoEmAndamento;
     case "para_aprovar":
       return c.paraAprovar > 0;
+    case "com_prazo":
+      return c.prazo !== null;
     case "sem_credito":
       // Cliente em teste não usa crédito: ficar sem não trava nada.
       return c.situacao !== "em_teste" && c.saldo === 0;
@@ -87,11 +92,13 @@ export default function ListaProducao({
 
   const visiveis = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    return clientes.filter((c) => {
+    const lista = clientes.filter((c) => {
       if (!passaNoFiltro(c, filtro)) return false;
       if (!termo) return true;
       return c.nome.toLowerCase().includes(termo) || (c.nicho ?? "").toLowerCase().includes(termo);
     });
+    // Nos prazos, o mais urgente primeiro: o atrasado há mais tempo abre a lista.
+    return filtro === "com_prazo" ? lista.sort((a, b) => (a.prazo?.dias ?? 0) - (b.prazo?.dias ?? 0)) : lista;
   }, [clientes, busca, filtro]);
 
   const contagem = useMemo(() => {
@@ -199,8 +206,17 @@ function CardCliente({ cliente: c }: { cliente: ClienteCard }) {
         </div>
         {selo && <span className={`badge ${selo.tom} shrink-0`}>{selo.rotulo}</span>}
       </div>
-      {(mostraCredito || c.temPedidoEmAndamento || c.paraAprovar > 0 || c.cobranca.length > 0) && (
+      {(mostraCredito || c.temPedidoEmAndamento || c.paraAprovar > 0 || c.cobranca.length > 0 || c.prazo) && (
         <div className="flex flex-wrap items-center gap-1.5">
+          {c.prazo && (
+            <span
+              className={`badge ${c.prazo.tom}`}
+              title={c.prazo.pedidos > 1 ? `${c.prazo.pedidos} pedidos com prazo. Este é o mais perto.` : undefined}
+            >
+              {c.prazo.rotulo}
+              {c.prazo.pedidos > 1 && <span className="opacity-70">+{c.prazo.pedidos - 1}</span>}
+            </span>
+          )}
           {c.paraAprovar > 0 && <span className="badge badge-accent">{c.paraAprovar} para aprovar</span>}
           {c.temPedidoEmAndamento && <span className="badge">Em produção</span>}
           {mostraCredito && (

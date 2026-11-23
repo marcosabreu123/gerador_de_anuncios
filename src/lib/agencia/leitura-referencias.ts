@@ -61,6 +61,7 @@ export async function leituraEmDia(
     await guardar(cliente.id, leitura);
     await registrarGeracao({
       tipo: "texto",
+      etapa: "leitura",
       modelo: uso.modelo,
       custoUsd: custoTextoUSD(uso.modelo, uso.entrada, uso.saida),
       usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false },
@@ -77,6 +78,7 @@ export async function leituraEmDia(
     // As outras falhas custam. Sem usage na resposta, estima pelo consumo medido.
     await registrarGeracao({
       tipo: "texto",
+      etapa: "leitura",
       modelo: TEXT_PROMPT_BUILDER_MODEL,
       custoUsd: custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 6000, 400),
       usageRaw: { estimado: true },

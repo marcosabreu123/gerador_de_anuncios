@@ -33,7 +33,8 @@ export type TipoEntradaImagem =
   | "fundo"
   | "elemento_extra"
   | "logo_parceiro"
-  | "referencia_ajuste";
+  | "referencia_ajuste"
+  | "capa_carrossel";
 
 export interface EntradaImagem {
   base64: string;
@@ -70,6 +71,10 @@ const LABELS_ENTRADA: Record<TipoEntradaImagem, string> = {
   // Na prática vai com rótulo numerado (ver gerar-peca.ts), que a ordem de edição cita.
   referencia_ajuste:
     "uma imagem de referência anexada ao pedido de ajuste, e não a arte a ser editada — use dela só o que a ordem abaixo indicar; texto, preço, marca e logo dela não entram na arte se a ordem não pedir",
+  // As lâminas do carrossel saem com a capa anexada: é ela que mantém a sequência
+  // com cara de peça única (ver gerar-peca.ts).
+  capa_carrossel:
+    "a capa, primeira lâmina deste mesmo carrossel, já pronta — esta arte é a lâmina seguinte da mesma publicação: siga exatamente o sistema visual da capa (paleta, fundo, estilo da tipografia, tratamento da imagem, elementos gráficos, margens, posição e tamanho da logo) e os mesmos personagens, produto e cenário quando aparecerem, com a composição e os textos desta lâmina descritos abaixo; nenhum texto da capa se repete aqui",
 };
 
 function getClient(): OpenAI {

@@ -8,8 +8,10 @@ import { lerRespostaJSON } from "@/lib/fetch-json";
 import GerandoMensagem from "@/components/GerandoMensagem";
 import { TituloCard } from "@/components/ui";
 import { enviarImagemParaStorage } from "@/lib/upload-storage";
-import { formatarDia } from "@/lib/datas";
+import { formatarDia, hojeSP, somarDias } from "@/lib/datas";
 import type { DataProxima } from "@/lib/agencia/calendario";
+import { MAX_LAMINAS, MIN_LAMINAS, dividirRoteiro, nomeDaLamina, quantasLaminas } from "@/lib/agencia/carrossel";
+import { diaCurto } from "@/lib/agencia/prazos";
 import { DEFINICAO_OBJETIVO, MAX_CARACTERES_CAMPO, OBJETIVOS, type ObjetivoArte } from "@/lib/agencia/objetivos";
 import type { PedidoParaRepetir } from "@/lib/agencia/repetir-pedido";
 import type { ModoImagemEnviada, Referencia } from "@/lib/agencia/types";
@@ -37,6 +39,27 @@ interface SugestaoDeBriefing {
 }
 
 const QUANTIDADES = [1, 2, 3, 4] as const;
+const LAMINAS = Array.from({ length: MAX_LAMINAS - MIN_LAMINAS + 1 }, (_, i) => MIN_LAMINAS + i);
+// Cabe a capa, três lâminas de conteúdo e o fechamento sem apertar os textos.
+const LAMINAS_PADRAO = 4;
+
+// Lâminas de um roteiro que o carrossel aceita. Zero quando não há roteiro ou ele
+// passa do limite.
+function laminasValidas(texto: string): number {
+  const n = quantasLaminas(texto);
+  return n >= MIN_LAMINAS && n <= MAX_LAMINAS ? n : 0;
+}
+
+// Abre o calendário do navegador no campo de data. Onde ele não abre sozinho, o
+// campo fica focado, à vista para digitar a data.
+function abrirCalendario(campo: HTMLInputElement | null) {
+  campo?.focus();
+  try {
+    campo?.showPicker?.();
+  } catch {
+    // Sem o calendário, o campo focado já serve.
+  }
+}
 
 const FORMATOS: { valor: Formato; label: string; ajuda: string; proporcao: string }[] = [
   { valor: "story-9-16", label: "Story", ajuda: "9:16", proporcao: "9 / 16" },
@@ -114,8 +137,25 @@ export default function NovaGeracaoForm({
   // campo na promoção e no produto, e quem muda de ideia não perde o que digitou.
   const [campos, setCampos] = useState<Record<string, string>>(repetir?.campos ?? {});
   const [prompt, setPrompt] = useState(repetir?.prompt ?? "");
-  const [quantidade, setQuantidade] = useState<number>(repetir?.quantidade ?? 1);
+  // Carrossel: as peças são as lâminas de uma publicação só, e o texto é o roteiro
+  // delas (ver carrossel.ts). Na arte única, a quantidade é de variações.
+  const [carrossel, setCarrossel] = useState(repetir?.carrossel ?? false);
+  const [quantidade, setQuantidade] = useState<number>(repetir && !repetir.carrossel ? repetir.quantidade : 1);
+  const [laminas, setLaminas] = useState<number>(
+    () => (repetir?.carrossel ? laminasValidas(repetir.prompt) : 0) || LAMINAS_PADRAO,
+  );
   const [formato, setFormato] = useState<Formato>(repetir?.formato ?? "story-9-16");
+  // Dia em que o cliente precisa da arte (AAAA-MM-DD). O pedido repetido não leva o
+  // prazo do antigo: a data dele quase sempre já passou.
+  const [prazo, setPrazo] = useState<string | null>(null);
+  const [outroDia, setOutroDia] = useState(false);
+  const diaRef = useRef<HTMLInputElement>(null);
+  // Liga o custo do "Melhorar minha ideia" e do áudio ao pedido que este formulário
+  // criar (ver rascunho.ts). Outro formulário, outro rascunho.
+  const [rascunho] = useState(() => crypto.randomUUID());
+  // Os campos que o roteiro aprovado levou. No carrossel eles entram nas lâminas pelo
+  // roteiro: mudados depois, as lâminas sairiam com o valor antigo.
+  const [camposDoRoteiro, setCamposDoRoteiro] = useState<string | null>(null);
   const [estilo, setEstilo] = useState<EstiloComunicacao>(repetir?.estilo ?? "ia_decide");
   const [intensidade, setIntensidade] = useState<IntensidadeVisual>(repetir?.intensidade ?? "ia_decide");
   const [tipoImagem, setTipoImagem] = useState<TipoImagem>(repetir?.tipoImagem ?? "ia_decide");
@@ -149,12 +189,9 @@ export default function NovaGeracaoForm({
   const destinoAudioRef = useRef<"gerar" | "melhorar">("gerar");
   // O fim da gravação acontece fora do render em que ela começou. Sem a versão
   // mais recente do envio, um formato trocado durante a gravação se perderia.
+  // O efeito que guarda as duas fica logo depois delas, antes do retorno antecipado.
   const enviarRef = useRef<typeof enviar>(null);
   const melhorarRef = useRef<typeof melhorar>(null);
-  useEffect(() => {
-    enviarRef.current = enviar;
-    melhorarRef.current = melhorar;
-  });
 
   // Em tela baixa a sugestão nasce abaixo da dobra, com o aprovar fora de vista.
   // A margem de rolagem no card desconta o menu fixo do celular.
@@ -162,6 +199,11 @@ export default function NovaGeracaoForm({
   useEffect(() => {
     if (sugestao) sugestaoRef.current?.scrollIntoView({ block: "nearest" });
   }, [sugestao]);
+
+  // "Outro dia" abre o calendário do navegador na hora.
+  useEffect(() => {
+    if (outroDia) abrirCalendario(diaRef.current);
+  }, [outroDia]);
 
   async function iniciarGravacao() {
     setErro(null);
@@ -226,6 +268,29 @@ export default function NovaGeracaoForm({
     descartarSugestao();
   }
 
+  // O carrossel muda o que o "Melhorar" devolve, então a sugestão aberta não serve
+  // mais. A imagem enviada vira referência: melhorar ou recriar uma arte é coisa de
+  // uma peça só. Story não é formato de carrossel, mas fica à mão para quem quiser
+  // uma sequência de stories.
+  function mudarPublicacao(valor: boolean) {
+    if (valor === carrossel) return;
+    setCarrossel(valor);
+    descartarSugestao();
+    if (!valor) return;
+    if (formato === "story-9-16") setFormato("feed-4-5");
+    setModoTransformacao("referencia");
+    const n = laminasValidas(prompt);
+    if (n) setLaminas(n);
+  }
+
+  function escreverPedido(texto: string) {
+    setPrompt(texto);
+    descartarSugestao();
+    // Roteiro escrito à mão: a quantidade de lâminas acompanha o texto.
+    const n = carrossel ? laminasValidas(texto) : 0;
+    if (n) setLaminas(n);
+  }
+
   async function melhorar(audio?: Blob) {
     setMelhorando(true);
     setErroMelhoria(null);
@@ -238,8 +303,10 @@ export default function NovaGeracaoForm({
         form.append("audio", audio, "pedido.webm");
         form.append("objetivo", objetivo);
         form.append("campos", JSON.stringify(camposPreenchidos));
+        form.append("rascunho", rascunho);
         if (arteBaseUrl) form.append("imagemUrl", arteBaseUrl);
         if (arteDeEvento) form.append("arteDeEvento", "true");
+        if (carrossel) form.append("laminas", String(laminas));
         res = await fetch("/api/geracoes/melhorar-ideia", { method: "POST", body: form });
       } else {
         res = await fetch("/api/geracoes/melhorar-ideia", {
@@ -251,8 +318,10 @@ export default function NovaGeracaoForm({
             objetivo,
             campos: camposPreenchidos,
             anterior: sugestao?.briefing,
+            rascunho,
             ...(arteBaseUrl ? { imagemUrl: arteBaseUrl } : {}),
             ...(arteDeEvento ? { arteDeEvento: true } : {}),
+            ...(carrossel ? { laminas } : {}),
           }),
         });
       }
@@ -298,12 +367,18 @@ export default function NovaGeracaoForm({
     setTextoAntes((antes) => antes ?? prompt);
     setPrompt(sugestao.briefing);
     setSugestao(null);
+    if (carrossel) {
+      const n = laminasValidas(sugestao.briefing);
+      if (n) setLaminas(n);
+      setCamposDoRoteiro(JSON.stringify(camposPreenchidos));
+    }
   }
 
   function desfazerAprovacao() {
     if (textoAntes === null) return;
     setPrompt(textoAntes);
     setTextoAntes(null);
+    setCamposDoRoteiro(null);
   }
 
   async function enviar(audio?: Blob, forcarSemSaldo = false) {
@@ -322,9 +397,12 @@ export default function NovaGeracaoForm({
         form.append("tipoImagem", tipoImagem);
         form.append("objetivo", objetivo);
         form.append("campos", JSON.stringify(camposPreenchidos));
+        form.append("rascunho", rascunho);
         if (forcarSemSaldo) form.append("forcarSemSaldo", "true");
         if (arteDeEvento) form.append("arteDeEvento", "true");
         if (produtoRefId) form.append("produtoRefId", produtoRefId);
+        if (prazo) form.append("prazo", prazo);
+        if (carrossel) form.append("carrossel", "true");
         if (arteBaseUrl) {
           form.append("arteBaseUrl", arteBaseUrl);
           form.append("modoTransformacao", modoTransformacao);
@@ -337,7 +415,8 @@ export default function NovaGeracaoForm({
           body: JSON.stringify({
             clienteId,
             prompt,
-            quantidade,
+            // No carrossel quem manda é o roteiro: a rota conta as lâminas dele.
+            quantidade: carrossel ? laminas : quantidade,
             formato,
             estilo,
             intensidade,
@@ -345,9 +424,12 @@ export default function NovaGeracaoForm({
             objetivo,
             campos: camposPreenchidos,
             forcarSemSaldo,
+            rascunho,
             ...(arteDeEvento ? { arteDeEvento: true } : {}),
             ...(produtoRefId ? { produtoRefId } : {}),
             ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
+            ...(prazo ? { prazo } : {}),
+            ...(carrossel ? { carrossel: true } : {}),
           }),
         });
       }
@@ -361,8 +443,9 @@ export default function NovaGeracaoForm({
       }>(res);
 
       if (!res.ok || !json.pedidoId) {
+        // O áudio já virou texto: volta para a caixa em vez de se perder.
+        if (json.transcricao) setPrompt(json.transcricao);
         if (json.saldoInsuficiente) {
-          if (json.transcricao) setPrompt(json.transcricao);
           setPodeForcar(Boolean(json.podeForcar));
           setErro(json.error ?? "O cliente está sem crédito.");
           return;
@@ -378,6 +461,11 @@ export default function NovaGeracaoForm({
       setTranscrevendo(false);
     }
   }
+
+  useEffect(() => {
+    enviarRef.current = enviar;
+    melhorarRef.current = melhorar;
+  });
 
   if (transcrevendo || (enviando && !erro)) {
     return (
@@ -412,6 +500,7 @@ export default function NovaGeracaoForm({
   // Sobre a arte a informação da campanha vem dela, que a melhoria não enxerga. Com
   // os campos preenchidos, o texto curto é só complemento.
   const ideiaCurta =
+    !carrossel &&
     !trabalhaSobreArte &&
     !temCampos &&
     !sugestao &&
@@ -419,6 +508,21 @@ export default function NovaGeracaoForm({
     palavras > 0 &&
     palavras < PALAVRAS_DE_IDEIA_CURTA;
   const temPedido = Boolean(prompt.trim()) || temCampos;
+
+  // No carrossel o texto precisa ser o roteiro, com uma parte para cada lâmina.
+  // Enquanto não for, a ação principal monta o roteiro em vez de gerar.
+  const laminasNoTexto = carrossel ? quantasLaminas(prompt) : 0;
+  const roteiroPronto = carrossel && laminasNoTexto === laminas;
+  const precisaRoteiro = carrossel && !roteiroPronto;
+  const camposMudaram =
+    roteiroPronto && camposDoRoteiro !== null && camposDoRoteiro !== JSON.stringify(camposPreenchidos);
+  // Roteiro de carrossel numa arte única: os textos de todas as lâminas cairiam na mesma peça.
+  const roteiroNaArteUnica = !carrossel && quantasLaminas(prompt) >= MIN_LAMINAS;
+  // Cada lâmina aprovada usa 1 crédito, como qualquer arte.
+  const faltaCreditoParaTodas = carrossel && !emTeste && saldoDisponivel > 0 && saldoDisponivel < laminas;
+  const hoje = hojeSP();
+  const amanha = somarDias(hoje, 1);
+  const pecasNaPrevia = carrossel ? laminas : quantidade;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
@@ -484,35 +588,63 @@ export default function NovaGeracaoForm({
             {camposDoObjetivo.length > 0 && <span className="label">Mais detalhes (opcional)</span>}
             <textarea
               value={prompt}
-              onChange={(e) => {
-                setPrompt(e.target.value);
-                descartarSugestao();
-              }}
+              onChange={(e) => escreverPedido(e.target.value)}
               aria-label={camposDoObjetivo.length > 0 ? undefined : "Pedido"}
               className={`input max-h-[50vh] resize-y field-sizing-content ${
                 camposDoObjetivo.length > 0 ? "min-h-[88px]" : "min-h-[132px]"
               }`}
               placeholder={
-                camposDoObjetivo.length > 0
-                  ? "Ex: clima da arte, público, o que destacar. A IA cria o resto."
-                  : "Ex: promoção de hambúrguer artesanal no combo com fritas e refri por R$39,90, hoje só até as 22h"
+                carrossel
+                  ? "Ex: 4 cuidados com o carro antes de viajar nas férias, fechando com a revisão de R$ 149,90. A IA divide em lâminas."
+                  : camposDoObjetivo.length > 0
+                    ? "Ex: clima da arte, público, o que destacar. A IA cria o resto."
+                    : "Ex: promoção de hambúrguer artesanal no combo com fritas e refri por R$39,90, hoje só até as 22h"
               }
               disabled={gravando || melhorando}
             />
           </label>
 
+          {carrossel && !sugestao && (
+            <p className={`text-[13px] ${camposMudaram ? "text-[var(--danger)]" : "text-[var(--muted)]"}`}>
+              {camposMudaram
+                ? "Os campos mudaram depois do roteiro. Monte de novo para as lâminas levarem os textos novos."
+                : roteiroPronto
+                  ? `Roteiro com ${laminas} lâminas. A capa sai primeiro, e as outras seguem o visual dela.`
+                  : laminasNoTexto > MAX_LAMINAS
+                    ? `O roteiro tem ${laminasNoTexto} lâminas, e o carrossel vai até ${MAX_LAMINAS}. Monte de novo para caber.`
+                    : laminasNoTexto > 0
+                      ? `O roteiro tem ${laminasNoTexto} lâminas e você escolheu ${laminas}. Monte de novo ou escolha ${laminasNoTexto}.`
+                      : "Escreva a ideia e monte o roteiro: a IA divide os textos entre as lâminas, e você confere antes de gerar."}
+            </p>
+          )}
+          {roteiroNaArteUnica && (
+            <p className="text-[13px] text-[var(--danger)]">
+              Este texto é um roteiro de carrossel. Numa arte única, os textos de todas as lâminas entram na mesma peça.
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             {gravando ? (
               <>
-                <button type="button" onClick={() => pararGravacao("gerar")} className="btn btn-accent">
-                  <Square size={14} aria-hidden="true" />
-                  Parar e usar o áudio
-                </button>
-                {!trabalhaSobreArte && (
-                  <button type="button" onClick={() => pararGravacao("melhorar")} className="btn btn-outline">
-                    <WandSparkles size={16} aria-hidden="true" />
-                    Parar e melhorar a ideia
+                {/* O carrossel não sai do áudio direto: o roteiro vem antes. */}
+                {carrossel ? (
+                  <button type="button" onClick={() => pararGravacao("melhorar")} className="btn btn-accent">
+                    <Square size={14} aria-hidden="true" />
+                    Parar e montar o roteiro
                   </button>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => pararGravacao("gerar")} className="btn btn-accent">
+                      <Square size={14} aria-hidden="true" />
+                      Parar e usar o áudio
+                    </button>
+                    {!trabalhaSobreArte && (
+                      <button type="button" onClick={() => pararGravacao("melhorar")} className="btn btn-outline">
+                        <WandSparkles size={16} aria-hidden="true" />
+                        Parar e melhorar a ideia
+                      </button>
+                    )}
+                  </>
                 )}
                 <span className="text-sm text-[var(--muted)]">Gravando…</span>
               </>
@@ -532,14 +664,24 @@ export default function NovaGeracaoForm({
                     type="button"
                     onClick={() => melhorar()}
                     disabled={!temPedido || melhorando || bloqueadoSemSaldo}
-                    className={`btn btn-outline ${ideiaCurta ? "border-[var(--accent)] text-[var(--accent)]" : ""}`}
+                    className={`btn btn-outline ${
+                      ideiaCurta || (precisaRoteiro && temPedido) ? "border-[var(--accent)] text-[var(--accent)]" : ""
+                    }`}
                   >
                     {melhorando ? (
                       <span className="spinner" aria-hidden="true" />
                     ) : (
                       <WandSparkles size={16} aria-hidden="true" />
                     )}
-                    {melhorando ? "Melhorando…" : "Melhorar minha ideia"}
+                    {carrossel
+                      ? melhorando
+                        ? "Montando o roteiro…"
+                        : roteiroPronto
+                          ? "Melhorar o roteiro"
+                          : "Montar o roteiro"
+                      : melhorando
+                        ? "Melhorando…"
+                        : "Melhorar minha ideia"}
                   </button>
                 )}
                 {ideiaCurta && !melhorando && (
@@ -571,7 +713,7 @@ export default function NovaGeracaoForm({
 
           {textoAntes !== null && (
             <p className="text-[13px] text-[var(--muted)]">
-              Briefing aprovado.{" "}
+              {carrossel && roteiroPronto ? "Roteiro aprovado." : "Briefing aprovado."}{" "}
               <button type="button" onClick={desfazerAprovacao} className="underline hover:text-[var(--foreground)]">
                 Voltar ao meu texto
               </button>
@@ -582,7 +724,7 @@ export default function NovaGeracaoForm({
             <div ref={sugestaoRef} className="quadro p-4 flex flex-col gap-3 scroll-mt-20 scroll-mb-24 lg:scroll-mb-4">
               {sugestao.briefing ? (
                 <div className="flex flex-col gap-2">
-                  <span className="label mb-0">Briefing sugerido</span>
+                  <span className="label mb-0">{carrossel ? "Roteiro sugerido" : "Briefing sugerido"}</span>
                   <BriefingSugerido texto={sugestao.briefing} />
                 </div>
               ) : (
@@ -603,7 +745,7 @@ export default function NovaGeracaoForm({
                   <>
                     <button type="button" onClick={aprovarSugestao} disabled={melhorando} className="btn btn-primary btn-sm">
                       <Check size={14} aria-hidden="true" />
-                      Aprovar briefing
+                      {carrossel ? "Aprovar roteiro" : "Aprovar briefing"}
                     </button>
                     <button type="button" onClick={() => melhorar()} disabled={melhorando} className="btn btn-outline btn-sm">
                       Outra sugestão
@@ -630,16 +772,29 @@ export default function NovaGeracaoForm({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={arteBaseUrl} alt="Imagem enviada" className="w-20 rounded-lg shrink-0" />
                 <div className="flex flex-col gap-2 flex-1 min-w-0">
-                  <div className="flex flex-wrap gap-2">
-                    {MODOS_DA_IMAGEM.map((m) => (
-                      <Opcao key={m.valor} ativo={modoTransformacao === m.valor} onClick={() => setModoTransformacao(m.valor)}>
-                        {m.label}
-                      </Opcao>
-                    ))}
-                  </div>
-                  <p className="text-[13px] text-[var(--muted)]">
-                    {MODOS_DA_IMAGEM.find((m) => m.valor === modoTransformacao)?.ajuda}
-                  </p>
+                  {/* Melhorar ou recriar uma arte é trabalho de uma peça só. */}
+                  {carrossel ? (
+                    <p className="text-[13px] text-[var(--muted)]">
+                      No carrossel a imagem é só inspiração: o visual das lâminas sai da capa.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        {MODOS_DA_IMAGEM.map((m) => (
+                          <Opcao
+                            key={m.valor}
+                            ativo={modoTransformacao === m.valor}
+                            onClick={() => setModoTransformacao(m.valor)}
+                          >
+                            {m.label}
+                          </Opcao>
+                        ))}
+                      </div>
+                      <p className="text-[13px] text-[var(--muted)]">
+                        {MODOS_DA_IMAGEM.find((m) => m.valor === modoTransformacao)?.ajuda}
+                      </p>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setArteBaseUrl(null)}
@@ -773,13 +928,32 @@ export default function NovaGeracaoForm({
       {/* Coluna fixa: o botão de gerar e o que ele vai gastar ficam sempre à vista,
           por mais que o operador role o formulário. */}
       <aside className="card p-5 flex flex-col gap-5 xl:sticky xl:top-6">
-        <Grupo titulo="Quantas imagens">
-          {QUANTIDADES.map((q) => (
-            <Opcao key={q} ativo={quantidade === q} onClick={() => setQuantidade(q)}>
-              {q}
-            </Opcao>
-          ))}
+        <Grupo titulo="Publicação">
+          <Opcao ativo={!carrossel} onClick={() => mudarPublicacao(false)}>
+            Arte única
+          </Opcao>
+          <Opcao ativo={carrossel} onClick={() => mudarPublicacao(true)}>
+            Carrossel
+          </Opcao>
         </Grupo>
+
+        {carrossel ? (
+          <Grupo titulo="Quantas lâminas">
+            {LAMINAS.map((n) => (
+              <Opcao key={n} ativo={laminas === n} onClick={() => setLaminas(n)}>
+                {n}
+              </Opcao>
+            ))}
+          </Grupo>
+        ) : (
+          <Grupo titulo="Quantas imagens">
+            {QUANTIDADES.map((q) => (
+              <Opcao key={q} ativo={quantidade === q} onClick={() => setQuantidade(q)}>
+                {q}
+              </Opcao>
+            ))}
+          </Grupo>
+        )}
 
         <Grupo titulo="Formato">
           {FORMATOS.map((f) => (
@@ -789,19 +963,160 @@ export default function NovaGeracaoForm({
           ))}
         </Grupo>
 
+        <div className="flex flex-col gap-2">
+          {/* Opcional: nenhum escolhido é sem prazo, e clicar de novo no escolhido tira.
+              O dia aparece no título, para o "Outro dia" não precisar de mais espaço. */}
+          <Grupo
+            titulo={
+              <>
+                Prazo de entrega{" "}
+                <span className="font-normal text-[var(--muted)]">
+                  · {prazo && prazo >= hoje ? diaCurto(prazo, hoje) : "sem prazo"}
+                </span>
+              </>
+            }
+          >
+            <Opcao
+              ativo={prazo === hoje && !outroDia}
+              onClick={() => {
+                setPrazo(prazo === hoje && !outroDia ? null : hoje);
+                setOutroDia(false);
+              }}
+            >
+              Hoje
+            </Opcao>
+            <Opcao
+              ativo={prazo === amanha && !outroDia}
+              onClick={() => {
+                setPrazo(prazo === amanha && !outroDia ? null : amanha);
+                setOutroDia(false);
+              }}
+            >
+              Amanhã
+            </Opcao>
+            <Opcao
+              ativo={outroDia}
+              onClick={() => {
+                if (outroDia) {
+                  setPrazo(null);
+                  setOutroDia(false);
+                } else setOutroDia(true);
+              }}
+            >
+              Outro dia
+            </Opcao>
+          </Grupo>
+          {outroDia && (
+            <input
+              ref={diaRef}
+              type="date"
+              min={hoje}
+              value={prazo ?? ""}
+              onChange={(e) => setPrazo(e.target.value || null)}
+              aria-label="Dia da entrega"
+              className="input"
+            />
+          )}
+          {prazo && prazo < hoje && <p className="text-[13px] text-[var(--danger)]">Escolha hoje ou um dia à frente.</p>}
+        </div>
+
         {/* Prévia do que vai sair: quantas peças e em que proporção. Some em janela
-            baixa, senão empurra o botão de gerar para fora da tela. */}
+            baixa, senão empurra o botão de gerar para fora da tela. No carrossel, as
+            lâminas numeradas, com a capa marcada. */}
         <div
           className="quadro flex items-center justify-center gap-2 h-32 px-3 [@media(max-height:820px)]:hidden"
           aria-hidden="true"
         >
-          {Array.from({ length: quantidade }, (_, i) => (
+          {Array.from({ length: pecasNaPrevia }, (_, i) => (
             <span
               key={i}
-              className="h-20 rounded-md border border-[var(--border-strong)] bg-[var(--surface)]"
+              className={`rounded-md border bg-[var(--surface)] flex items-center justify-center text-[11px] text-[var(--muted)] tabular-nums ${
+                carrossel ? "flex-1 min-w-0 max-w-16" : "h-20"
+              } ${carrossel && i === 0 ? "border-[var(--foreground)]" : "border-[var(--border-strong)]"}`}
               style={{ aspectRatio: proporcao }}
-            />
+            >
+              {carrossel ? i + 1 : null}
+            </span>
           ))}
+        </div>
+
+        <div className="flex flex-col gap-2.5 border-t border-[var(--border)] pt-4">
+          <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-[var(--muted)]">
+            {emTeste ? (
+              <span>Cliente em teste: não usa crédito</span>
+            ) : (
+              <>
+                <span>{carrossel ? "1 crédito por lâmina aprovada" : "1 crédito por arte aprovada"}</span>
+                <span className={semCredito ? "text-[var(--danger)] font-medium" : ""}>Créditos: {saldoDisponivel}</span>
+              </>
+            )}
+          </p>
+          {faltaCreditoParaTodas && (
+            <p className="text-[13px] text-[var(--danger)]">
+              Com todas as lâminas aprovadas o carrossel usa {laminas} créditos, e este cliente tem {saldoDisponivel}.
+            </p>
+          )}
+
+          {erro && <p className="text-sm text-[var(--danger)]">{erro}</p>}
+
+          {/* Com sugestão aberta o botão espera: gerar agora usaria o texto antigo
+              e gastaria API em algo que o operador talvez nem queira mais. No
+              carrossel sem roteiro, o próximo passo é montá-lo. */}
+          <button
+            type="button"
+            onClick={() => (precisaRoteiro ? melhorar() : enviar())}
+            disabled={
+              (!temPedido && !trabalhaSobreArte) ||
+              enviando ||
+              gravando ||
+              melhorando ||
+              aprovacaoPendente ||
+              bloqueadoSemSaldo ||
+              Boolean(prazo && prazo < hoje)
+            }
+            className="btn btn-ia btn-block"
+          >
+            {precisaRoteiro ? (
+              melhorando ? (
+                <span className="spinner" aria-hidden="true" />
+              ) : (
+                <WandSparkles size={16} aria-hidden="true" />
+              )
+            ) : (
+              <Sparkles size={16} aria-hidden="true" />
+            )}
+            {aprovacaoPendente
+              ? carrossel
+                ? "Aprove ou descarte o roteiro"
+                : "Aprove ou descarte a sugestão"
+              : precisaRoteiro
+                ? melhorando
+                  ? "Montando o roteiro…"
+                  : `Montar roteiro de ${laminas} lâminas`
+                : carrossel
+                  ? `Gerar carrossel de ${laminas} lâminas`
+                  : `Gerar ${quantidade > 1 ? `${quantidade} imagens` : "imagem"}`}
+          </button>
+
+          {/* Produzir sem saldo é decisão comercial: fica só com o sócio. */}
+          {podeForcar && ehSocio && (
+            <button
+              type="button"
+              onClick={() => enviar(undefined, true)}
+              disabled={enviando || melhorando || aprovacaoPendente || precisaRoteiro}
+              className="btn btn-outline btn-block"
+            >
+              Gerar mesmo sem crédito
+            </button>
+          )}
+
+          {bloqueadoSemSaldo && (
+            <p className="text-xs text-[var(--muted)]">
+              {planoVencidoEm
+                ? `O plano deste cliente venceu em ${formatarDia(planoVencidoEm)}. Peça a um sócio para renovar.`
+                : "Este cliente está sem crédito. Peça a um sócio para registrar o plano."}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
@@ -832,55 +1147,6 @@ export default function NovaGeracaoForm({
             </p>
           )}
         </div>
-
-        <div className="flex flex-col gap-2.5 border-t border-[var(--border)] pt-4">
-          <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-[var(--muted)]">
-            {emTeste ? (
-              <span>Cliente em teste: não usa crédito</span>
-            ) : (
-              <>
-                <span>1 crédito por arte aprovada</span>
-                <span className={semCredito ? "text-[var(--danger)] font-medium" : ""}>Créditos: {saldoDisponivel}</span>
-              </>
-            )}
-          </p>
-
-          {erro && <p className="text-sm text-[var(--danger)]">{erro}</p>}
-
-          {/* Com sugestão aberta o botão espera: gerar agora usaria o texto antigo
-              e gastaria API em algo que o operador talvez nem queira mais. */}
-          <button
-            type="button"
-            onClick={() => enviar()}
-            disabled={
-              (!temPedido && !trabalhaSobreArte) || enviando || gravando || melhorando || aprovacaoPendente || bloqueadoSemSaldo
-            }
-            className="btn btn-ia btn-block"
-          >
-            <Sparkles size={16} aria-hidden="true" />
-            {aprovacaoPendente ? "Aprove ou descarte a sugestão" : `Gerar ${quantidade > 1 ? `${quantidade} imagens` : "imagem"}`}
-          </button>
-
-          {/* Produzir sem saldo é decisão comercial: fica só com o sócio. */}
-          {podeForcar && ehSocio && (
-            <button
-              type="button"
-              onClick={() => enviar(undefined, true)}
-              disabled={enviando || melhorando || aprovacaoPendente}
-              className="btn btn-outline btn-block"
-            >
-              Gerar mesmo sem crédito
-            </button>
-          )}
-
-          {bloqueadoSemSaldo && (
-            <p className="text-xs text-[var(--muted)]">
-              {planoVencidoEm
-                ? `O plano deste cliente venceu em ${formatarDia(planoVencidoEm)}. Peça a um sócio para renovar.`
-                : "Este cliente está sem crédito. Peça a um sócio para registrar o plano."}
-            </p>
-          )}
-        </div>
       </aside>
     </div>
   );
@@ -892,7 +1158,34 @@ export default function NovaGeracaoForm({
 const CABECALHO_TEXTOS = "Textos da arte, nesta ordem e exatamente assim:";
 const ROTULO_VISUAL = "Ideia visual (não escrever na arte): ";
 
+// O roteiro do carrossel tem o mesmo formato, com uma parte por lâmina: cada lâmina
+// aparece num bloco, com o papel dela na sequência.
 function BriefingSugerido({ texto }: { texto: string }) {
+  const roteiro = dividirRoteiro(texto);
+  if (!roteiro) return <PartesDoBriefing texto={texto} />;
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      {roteiro.conceito && <PartesDoBriefing texto={roteiro.conceito} />}
+      <ol className="flex flex-col gap-2">
+        {roteiro.laminas.map((lamina, i) => {
+          const nome = nomeDaLamina(lamina);
+          const corpo = lamina.split("\n").slice(1).join("\n").trim();
+          return (
+            <li key={i} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-col gap-2">
+              <p className="text-[13px] font-semibold">
+                Lâmina {i + 1} de {roteiro.laminas.length}
+                {nome && <span className="font-normal text-[var(--muted)]"> · {nome}</span>}
+              </p>
+              {corpo && <PartesDoBriefing texto={corpo} />}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function PartesDoBriefing({ texto }: { texto: string }) {
   return (
     <div className="flex flex-col gap-3 text-sm">
       {texto.split("\n\n").map((parte, i) => {
@@ -939,7 +1232,7 @@ function BriefingSugerido({ texto }: { texto: string }) {
   );
 }
 
-function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+function Grupo({ titulo, children }: { titulo: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
       <span className="label mb-0">{titulo}</span>

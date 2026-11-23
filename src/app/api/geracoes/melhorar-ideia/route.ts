@@ -4,7 +4,8 @@ import { contatosParaInstrucao, identidadeParaInstrucao } from "@/lib/ai/agente-
 import { imagemParaLeitura } from "@/lib/ai/ler-referencias";
 import { melhorarIdeia } from "@/lib/ai/melhorar-ideia";
 import { TEXT_PROMPT_BUILDER_MODEL } from "@/lib/ai/models";
-import { custoTextoUSD, registrarGeracao } from "@/lib/agencia/custo";
+import { MAX_LAMINAS, MIN_LAMINAS } from "@/lib/agencia/carrossel";
+import { custoDaFalha, custoTextoUSD, registrarGeracao } from "@/lib/agencia/custo";
 import { leituraEmDia } from "@/lib/agencia/leitura-referencias";
 import {
   DEFINICAO_OBJETIVO,
@@ -13,6 +14,7 @@ import {
   textosObrigatoriosEmTexto,
   type ObjetivoArte,
 } from "@/lib/agencia/objetivos";
+import { rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
 import type { BrandKit, Cliente, Referencia } from "@/lib/agencia/types";
 
@@ -23,7 +25,10 @@ export const maxDuration = 120;
 //
 // Não cria pedido nem consome pacote: o que vale é o texto que ele aprovar e
 // mandar gerar em /api/geracoes/criar. O custo da chamada entra no rateio do
-// cliente como qualquer outra chamada de API.
+// cliente, marcado com o rascunho do formulário, e passa para o pedido quando ele
+// for criado (ver rascunho.ts).
+//
+// Com "laminas", o briefing vira o roteiro de um carrossel (ver carrossel.ts).
 export async function POST(request: NextRequest) {
   const supabase = await createClient();
   const {
@@ -49,6 +54,8 @@ export async function POST(request: NextRequest) {
   let objetivo: ObjetivoArte = "livre";
   let camposBrutos: unknown = {};
   let arteDeEvento = false;
+  let laminas: number | undefined;
+  let rascunho: string | null = null;
 
   try {
     if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
@@ -59,6 +66,8 @@ export async function POST(request: NextRequest) {
       objetivo = objetivoValido(form.get("objetivo"));
       camposBrutos = JSON.parse(String(form.get("campos") ?? "{}"));
       arteDeEvento = form.get("arteDeEvento") === "true";
+      laminas = Number(form.get("laminas") ?? 0) || undefined;
+      rascunho = rascunhoValido(form.get("rascunho"));
       const arquivo = form.get("audio");
       if (arquivo instanceof File && arquivo.size > 0) audio = arquivo;
     } else {
@@ -70,12 +79,20 @@ export async function POST(request: NextRequest) {
       objetivo = objetivoValido(body.objetivo);
       camposBrutos = body.campos ?? {};
       arteDeEvento = body.arteDeEvento === true;
+      laminas = Number(body.laminas ?? 0) || undefined;
+      rascunho = rascunhoValido(body.rascunho);
     }
   } catch {
     return NextResponse.json({ error: "Requisição inválida." }, { status: 400 });
   }
 
   if (!clienteId) return NextResponse.json({ error: "Informe o cliente." }, { status: 400 });
+  if (laminas !== undefined && (!Number.isInteger(laminas) || laminas < MIN_LAMINAS || laminas > MAX_LAMINAS)) {
+    return NextResponse.json(
+      { error: `O carrossel precisa ter de ${MIN_LAMINAS} a ${MAX_LAMINAS} lâminas.` },
+      { status: 400 },
+    );
+  }
   const obrigatorios = lerTextosObrigatorios(objetivo, camposBrutos);
   if (!obrigatorios) {
     return NextResponse.json({ error: "Um dos campos ficou longo demais para caber na arte." }, { status: 400 });
@@ -103,7 +120,7 @@ export async function POST(request: NextRequest) {
   if (audio) {
     try {
       // Soma ao que já estava digitado: o operador pode ter começado escrevendo.
-      ideia = [ideia.trim(), await transcreverPedido(audio, clienteId)].filter(Boolean).join("\n");
+      ideia = [ideia.trim(), await transcreverPedido(audio, clienteId, rascunho)].filter(Boolean).join("\n");
     } catch (e) {
       console.error("[/api/geracoes/melhorar-ideia] transcrição:", e);
       return NextResponse.json({ error: "Não consegui ouvir o áudio. Tente de novo ou digite a ideia." }, { status: 502 });
@@ -141,13 +158,15 @@ export async function POST(request: NextRequest) {
       imagemDoPedido: imagemDoPedido ?? undefined,
       anterior,
       arteDeEvento,
+      laminas,
     });
 
     await registrarGeracao({
       tipo: "texto",
+      etapa: "briefing",
       modelo: uso.modelo,
       custoUsd: custoTextoUSD(uso.modelo, uso.entrada, uso.saida),
-      usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false },
+      usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false, ...(rascunho ? { rascunho } : {}) },
       duracaoMs: Date.now() - inicio,
       clienteId,
     });
@@ -158,9 +177,10 @@ export async function POST(request: NextRequest) {
     // Falha também custa. Sem usage na resposta, estima pelo consumo medido.
     await registrarGeracao({
       tipo: "texto",
+      etapa: "briefing",
       modelo: TEXT_PROMPT_BUILDER_MODEL,
-      custoUsd: custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 1800, 250),
-      usageRaw: { estimado: true },
+      custoUsd: custoDaFalha(e, custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 1800, 250)),
+      usageRaw: { estimado: true, ...(rascunho ? { rascunho } : {}) },
       duracaoMs: Date.now() - inicio,
       sucesso: false,
       erro: e instanceof Error ? e.message : String(e),

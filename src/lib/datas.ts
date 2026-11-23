@@ -31,6 +31,12 @@ export function somarMeses(dia: string, meses: number): string {
   return new Date(Date.UTC(ano, mes - 1 + meses, Math.min(d, ultimoDoMes))).toISOString().slice(0, 10);
 }
 
+// O dia N dias depois (ou antes, com N negativo).
+export function somarDias(dia: string, dias: number): string {
+  const [ano, mes, d] = dia.split("-").map(Number);
+  return new Date(Date.UTC(ano, mes - 1, d + dias)).toISOString().slice(0, 10);
+}
+
 // Dias de `de` até `ate`. Negativo quando `ate` já passou.
 export function diasEntre(de: string, ate: string): number {
   return Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000);

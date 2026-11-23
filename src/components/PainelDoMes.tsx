@@ -1,7 +1,9 @@
 import { BadgeCheck, Banknote, Receipt, TrendingDown, TrendingUp, Users, type LucideIcon } from "lucide-react";
+import CustoPorEtapa from "@/components/CustoPorEtapa";
 import GraficoProducao from "@/components/GraficoProducao";
 import TabelaPorCliente from "@/components/TabelaPorCliente";
 import { CabecalhoPagina, EstadoVazio, LegendaSituacao, TituloCard } from "@/components/ui";
+import { retrabalho } from "@/lib/agencia/custo-por-etapa";
 import { totalizar, type RelatorioDoMes } from "@/lib/agencia/relatorio";
 import { DIAS_PARA_INATIVO, type SituacaoCliente } from "@/lib/agencia/situacao-cliente";
 import { formatarBRL, teveMovimento } from "@/lib/agencia/types";
@@ -31,6 +33,8 @@ export default function PainelDoMes({
   const legenda = ORDEM_DA_LEGENDA.filter((s) => naTabela.some((r) => r.situacao === s));
 
   const prejuizo = totais.margem_brl < 0;
+  // O que saiu depois da primeira arte: ajustes, refações e falhas.
+  const parteRetrabalho = totais.custo_brl > 0 ? retrabalho(totais.custo_por_categoria) / totais.custo_brl : null;
   const imagensPorArte = totais.artes_aprovadas > 0 ? totais.geracoes / totais.artes_aprovadas : null;
 
   const ajudaAprovadas = [
@@ -134,6 +138,28 @@ export default function PainelDoMes({
           </div>
         </section>
       </div>
+
+      <section className="card p-5 flex flex-col gap-4" aria-labelledby="titulo-custo">
+        <TituloCard
+          titulo={<span id="titulo-custo">Para onde foi o custo</span>}
+          descricao="O custo de geração do mês separado pelo que gerou o gasto, da conversa do cadastro à tentativa que falhou. Tudo entra no custo por arte aprovada."
+          acoes={
+            parteRetrabalho !== null && (
+              <span className="text-[13px] text-[var(--muted)] shrink-0" title="Ajustes, refações e falhas">
+                Retrabalho{" "}
+                <span className="font-semibold text-[var(--foreground)] tabular-nums">
+                  {Math.round(parteRetrabalho * 100)}%
+                </span>
+              </span>
+            )
+          }
+        />
+        {totais.custo_brl > 0 ? (
+          <CustoPorEtapa custos={totais.custo_por_categoria} emColunas />
+        ) : (
+          <p className="text-sm text-[var(--muted)]">Nenhum custo de geração neste mês ainda.</p>
+        )}
+      </section>
     </main>
   );
 }

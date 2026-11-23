@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { MAX_LAMINAS, MIN_LAMINAS } from "@/lib/agencia/carrossel";
 import { PROMESSAS } from "@/lib/agencia/promessas";
 import { criarCompletionComRetry } from "./completions";
 import { dataAtual } from "./diretor-arte";
@@ -221,6 +222,9 @@ export interface ContextoIdeia {
   anterior?: string;
   // O visual segue o evento ou a tendência da ideia, e não a identidade da marca.
   arteDeEvento?: boolean;
+  // Carrossel: quantas lâminas. O briefing vira o roteiro, com uma parte por lâmina
+  // (ver carrossel.ts).
+  laminas?: number;
 }
 
 export interface IdeiaMelhorada {
@@ -268,6 +272,55 @@ export function montarBriefing(conceito: string, textos: TextoDaArte[], ideiaVis
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+// Uma lâmina do roteiro do carrossel: o papel dela na sequência ("Capa",
+// "Fechamento"), os textos e a cena.
+export interface LaminaDoRoteiro {
+  papel: string;
+  textos: TextoDaArte[];
+  ideiaVisual: string;
+}
+
+// O roteiro no mesmo formato do briefing de uma peça, com uma parte por lâmina. O
+// cabeçalho "Lâmina 1 de 4: Capa" é o que carrossel.ts procura para dividir.
+export function montarRoteiro(conceito: string, laminas: LaminaDoRoteiro[]): string {
+  return [
+    conceito,
+    ...laminas.map((l, i) =>
+      [
+        `Lâmina ${i + 1} de ${laminas.length}${l.papel ? `: ${l.papel}` : ""}`,
+        montarBriefing("", l.textos, l.ideiaVisual),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function laminasDoRoteiro(valor: unknown): LaminaDoRoteiro[] {
+  if (!Array.isArray(valor)) return [];
+  return valor
+    .filter((l): l is Record<string, unknown> => Boolean(l) && typeof l === "object")
+    .map((l) => ({
+      papel: textoDe(l.papel).replace(/\s*:+$/, "").slice(0, 40),
+      textos: textosDaArte(l.textos),
+      ideiaVisual: textoDe(l.ideiaVisual),
+    }))
+    .filter((l) => l.textos.length > 0 || l.ideiaVisual)
+    .slice(0, MAX_LAMINAS);
+}
+
+// O modo carrossel muda só o que a resposta traz: o resto do briefing, o tipo de
+// pedido, a fidelidade e o jeito de escrever, continua valendo igual.
+function instrucaoDoCarrossel(laminas: number): string {
+  return `CARROSSEL DE ${laminas} LÂMINAS. Esta peça é um carrossel: ${laminas} imagens que o leitor passa para o lado, na ordem, e que formam uma publicação só. Em vez de "textos" e "ideiaVisual", devolva "laminas": uma lista com exatamente ${laminas} itens, na ordem de leitura, cada um com "papel", "textos" e "ideiaVisual".
+- "papel": em até três palavras, o que a lâmina faz na sequência, como "Capa", "O problema", "Passo 1", "A oferta" ou "Fechamento". Não aparece na arte.
+- "textos": os textos daquela lâmina, como no campo "textos" de uma peça só, cada um com papel e texto, na ordem e no peso. Cada lâmina diz uma coisa só e leva pouco texto.
+- "ideiaVisual": a cena daquela lâmina, de uma a três frases, com as mesmas regras da ideia visual de uma peça só.
+A capa é o gancho: um título forte que faz o leitor querer passar para o lado, sem entregar o carrossel inteiro. As lâminas do meio desenvolvem a ideia, uma coisa por lâmina, numa ordem que o leitor acompanha sem voltar. A última fecha: a chamada e o contato quando a peça pede ação, ou a frase que amarra a ideia quando não pede. Todo dado que o operador deu entra em alguma lâmina, e nenhum texto se repete entre elas. As lâminas são uma sequência contínua: o mesmo universo, o mesmo produto, os mesmos personagens quando houver, e a cena de cada uma continua a da anterior. Se o operador já dividiu o conteúdo em lâminas, a divisão é dele. Os "titulos" são três opções para o título da capa. "jaEstaBoa" é sempre false.`;
 }
 
 function listaDeTextos(valor: unknown, maximo: number): string[] {
@@ -355,6 +408,9 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY ausente.");
 
+  const carrossel =
+    ctx.laminas && ctx.laminas >= MIN_LAMINAS ? Math.min(Math.round(ctx.laminas), MAX_LAMINAS) : null;
+
   const usuario = [
     `IDEIA DO OPERADOR: ${ctx.ideia}`,
     // "Data atual", e não "data de hoje": com a palavra na mensagem, "Hoje a cozinha
@@ -382,6 +438,7 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
     ctx.anterior?.trim()
       ? `SUGESTÃO QUE O OPERADOR DISPENSOU. Vá por outro caminho, com outra ideia, outro título e outra cena, e não uma reescrita desta. Os dados do pedido continuam os mesmos:\n${ctx.anterior.trim()}`
       : null,
+    carrossel ? instrucaoDoCarrossel(carrossel) : null,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -413,13 +470,29 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
   const resposta = JSON.parse(conteudo) as Record<string, unknown>;
   const cadastro = `${ctx.identidade} ${ctx.contatos ?? ""}`;
   const fonte = `${ctx.ideia} ${cadastro}`;
-  const textos = textosDaArte(resposta.textos).map(({ papel, texto }) => ({
-    papel,
-    texto: semTravessaoNovo(ehTitulo(papel) ? tituloLimpo(texto, resposta.titulos, fonte) : texto, ctx.ideia),
-  }));
+  const limpar = (lista: TextoDaArte[], comTitulos: unknown) =>
+    lista.map(({ papel, texto }) => ({
+      papel,
+      texto: semTravessaoNovo(ehTitulo(papel) && comTitulos ? tituloLimpo(texto, comTitulos, fonte) : texto, ctx.ideia),
+    }));
 
-  const briefing =
-    resposta.jaEstaBoa === true ? null : montarBriefing(textoDe(resposta.conceito), textos, textoDe(resposta.ideiaVisual));
+  let briefing: string | null;
+  let naArte: string;
+  if (carrossel) {
+    // Os títulos alternativos são da capa; nas outras lâminas o título só perde o travessão.
+    const laminas = laminasDoRoteiro(resposta.laminas).map((l, i) => ({
+      ...l,
+      textos: limpar(l.textos, i === 0 ? resposta.titulos : null),
+    }));
+    if (laminas.length < MIN_LAMINAS) throw new Error("A IA não montou as lâminas do carrossel.");
+    briefing = montarRoteiro(textoDe(resposta.conceito), laminas);
+    naArte = laminas.flatMap((l) => l.textos.map((t) => t.texto)).join("\n");
+  } else {
+    const textos = limpar(textosDaArte(resposta.textos), resposta.titulos);
+    briefing =
+      resposta.jaEstaBoa === true ? null : montarBriefing(textoDe(resposta.conceito), textos, textoDe(resposta.ideiaVisual));
+    naArte = textos.map((t) => t.texto).join("\n");
+  }
   if (briefing === "") throw new Error("Briefing vazio.");
 
   return {
@@ -427,7 +500,7 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
     faltou: listaDeTextos(resposta.faltou, 3),
     // O que só o cliente garante vale mesmo com a ideia aprovada como está.
     avisos: [
-      ...(briefing ? avisosDeFidelidade(ctx.ideia, briefing, cadastro, textos.map((t) => t.texto).join("\n")) : []),
+      ...(briefing ? avisosDeFidelidade(ctx.ideia, briefing, cadastro, naArte) : []),
       ...listaDeTextos(resposta.confira, 2),
     ],
     uso: {

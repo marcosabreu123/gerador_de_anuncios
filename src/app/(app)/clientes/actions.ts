@@ -572,6 +572,27 @@ export async function aprovarPeca(form: FormData): Promise<ResultadoAprovacao> {
   return {};
 }
 
+// Prazo de entrega do pedido. Vazio tira o prazo. Um dia que já passou não entra:
+// o pedido já nasceria atrasado.
+export async function definirPrazo(form: FormData): Promise<{ erro?: string }> {
+  await requireOperador();
+  const supabase = await createClient();
+  const id = texto(form, "pedido_id");
+  if (!id) return { erro: "Pedido não informado." };
+  const bruto = texto(form, "prazo");
+  const prazo = bruto ? diaValido(bruto) : null;
+  if (bruto && !prazo) return { erro: "Data inválida." };
+  if (prazo && prazo < hojeSP()) return { erro: "Esse dia já passou." };
+
+  const { data, error } = await supabase.from("pedidos").update({ prazo }).eq("id", id).select("cliente_id");
+  if (error || !data?.length) return { erro: "Não consegui salvar o prazo. Tente de novo." };
+
+  revalidatePath(`/pedidos/${id}`);
+  revalidatePath(`/clientes/${data[0].cliente_id}`);
+  revalidatePath("/producao");
+  return {};
+}
+
 // Volta a peça para uma imagem que ela já teve. Nada é apagado: a que estava em uso
 // continua na lista, e os próximos ajustes partem da versão escolhida.
 export async function usarVersaoPeca(form: FormData) {

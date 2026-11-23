@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import Abas, { type Aba } from "@/components/Abas";
 import BotaoEnviar from "@/components/BotaoEnviar";
 import type { RenovacaoPlano } from "@/components/CamposPlano";
+import CustoPorEtapa from "@/components/CustoPorEtapa";
 import PlanoDoCliente from "@/components/PlanoDoCliente";
 import UploadMaterial from "@/components/UploadMaterial";
 import { Avatar, CabecalhoPagina, EstadoVazio, SeloStatus, TituloCard } from "@/components/ui";
@@ -17,7 +18,9 @@ import {
   precosSugeridos,
   situacaoDoPlano,
 } from "@/lib/agencia/cobrancas";
+import { custoDoCliente, type CustoDoPeriodo } from "@/lib/agencia/custo-do-cliente";
 import { saldoDoCliente } from "@/lib/agencia/pacotes";
+import { pedidoEntregue, situacaoDoPrazo } from "@/lib/agencia/prazos";
 import { situacaoDoCliente, textoDoUltimoPedido, diasDesde } from "@/lib/agencia/situacao-cliente";
 import {
   alternarArquivoCliente,
@@ -28,6 +31,7 @@ import {
 } from "../actions";
 import {
   TIPOS_REFERENCIA,
+  formatarBRL,
   type BrandKit,
   type Cliente,
   type Pacote,
@@ -81,7 +85,13 @@ export default async function ClientePage({
           .order("created_at", { ascending: false })
           .limit(200)
       : { data: [] },
-    supabase.from("pedidos").select("*").eq("cliente_id", id).order("created_at", { ascending: false }).limit(10),
+    // Com as peças, para saber se o pedido com prazo já foi entregue.
+    supabase
+      .from("pedidos")
+      .select("*, pecas(status, carrossel:briefing->carrossel)")
+      .eq("cliente_id", id)
+      .order("created_at", { ascending: false })
+      .limit(10),
     // Galeria do cliente: tudo que já foi entregue a ele. Antes isso só
     // existia dentro de cada pedido, então para ver o histórico de uma
     // empresa era preciso abrir pedido por pedido.
@@ -94,12 +104,14 @@ export default async function ClientePage({
       .limit(18),
     saldoDoCliente(id),
   ]);
+  // Custo é dado de gestão: o colaborador nem consulta.
+  const custo = gestao ? await custoDoCliente(supabase, id) : null;
 
   const brandKit = (brandKitRaw as BrandKit) ?? null;
   const referencias = (referenciasRaw ?? []) as Referencia[];
   const pagamentos = (pagamentosRaw ?? []) as Pagamento[];
   const artes = (artesRaw ?? []) as Pick<Peca, "id" | "pedido_id" | "titulo" | "imagem_url" | "status" | "created_at">[];
-  const pedidos = (pedidosRaw ?? []) as Pedido[];
+  const pedidos = (pedidosRaw ?? []) as (Pedido & { pecas: { status: string; carrossel: unknown }[] | null })[];
   const logo = referencias.find((r) => r.tipo === "logo")?.url;
   const leitura = brandKit?.direcao_arte ?? null;
 
@@ -198,6 +210,7 @@ export default async function ClientePage({
                 >
                   <span className="text-sm truncate">{pedido.titulo ?? "Pedido"}</span>
                   <span className="flex items-center gap-1 shrink-0">
+                    <SeloPrazo pedido={pedido} hoje={hoje} />
                     <SeloStatus status={pedido.status} />
                     <ChevronRight size={14} className="text-[var(--muted)]" aria-hidden="true" />
                   </span>
@@ -355,6 +368,65 @@ export default async function ClientePage({
     </div>
   );
 
+  const custoAba = custo && (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+        <ResumoDeCusto titulo="Este mês" periodo={custo.mes} />
+        <ResumoDeCusto titulo="Desde o cadastro" periodo={custo.tudo} />
+      </div>
+
+      <section className="card p-5 flex flex-col gap-3">
+        <TituloCard
+          titulo="Custo por pedido"
+          descricao="Os pedidos recentes, com o briefing, as variações, os ajustes e as falhas de cada um."
+        />
+        {pedidos.length === 0 ? (
+          <p className="text-sm text-[var(--muted)]">Nenhum pedido ainda.</p>
+        ) : (
+          <div className="overflow-x-auto -mx-2">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-[13px] text-[var(--muted)] text-left">
+                  <th className="font-normal px-2 py-1.5">Pedido</th>
+                  <th className="font-normal px-2 py-1.5 text-right">Aprovadas</th>
+                  <th className="font-normal px-2 py-1.5 text-right">Custo</th>
+                  <th className="font-normal px-2 py-1.5 text-right whitespace-nowrap">Por arte aprovada</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pedidos.map((pedido) => {
+                  const doPedido = custo.porPedido.get(pedido.id) ?? { custo: 0, aprovadas: 0 };
+                  return (
+                    <tr key={pedido.id} className="border-t border-[var(--border)]">
+                      <td className="px-2 py-2 max-w-0 w-full">
+                        <Link href={`/pedidos/${pedido.id}`} className="block truncate hover:underline">
+                          {pedido.titulo ?? "Pedido"}
+                        </Link>
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums">{doPedido.aprovadas}</td>
+                      <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                        {doPedido.custo > 0 ? formatarBRL(doPedido.custo) : "—"}
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                        {doPedido.aprovadas > 0 ? formatarBRL(doPedido.custo / doPedido.aprovadas) : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {custo.semPedido > 0 && (
+          <p className="text-xs text-[var(--muted)]">
+            Mais {formatarBRL(custo.semPedido)} fora de pedido: a conversa do cadastro, a leitura das referências e os
+            briefings que não viraram pedido. Entram no custo por arte aprovada do cliente.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+
   const financeiro = (
     <PlanoDoCliente clienteId={id} saldo={saldo} pagamentos={pagamentos} precos={precos} renovacao={renovacao} />
   );
@@ -444,6 +516,7 @@ export default async function ClientePage({
     { id: "identidade", rotulo: "Identidade visual", conteudo: identidade },
     { id: "materiais", rotulo: "Materiais", conteudo: materiais },
     ...(gestao ? [{ id: "plano", rotulo: "Plano e pagamentos", conteudo: financeiro }] : []),
+    ...(custoAba ? [{ id: "custo", rotulo: "Custo", conteudo: custoAba }] : []),
     { id: "dados", rotulo: "Dados", conteudo: dados },
   ];
 
@@ -531,6 +604,46 @@ export default async function ClientePage({
       <Abas abas={abas} />
     </main>
   );
+}
+
+// O custo de um período: o total, quanto saiu por arte aprovada e para onde foi.
+function ResumoDeCusto({ titulo, periodo }: { titulo: string; periodo: CustoDoPeriodo }) {
+  return (
+    <section className="card p-5 flex flex-col gap-4">
+      <div>
+        <p className="text-[13px] text-[var(--muted)]">{titulo}</p>
+        <p className="text-2xl font-semibold tracking-tight mt-1 tabular-nums">{formatarBRL(periodo.total)}</p>
+        <p className="text-xs text-[var(--muted)] mt-1.5">
+          {periodo.aprovadas > 0
+            ? `${formatarBRL(periodo.total / periodo.aprovadas)} por arte aprovada. ${periodo.aprovadas} ${
+                periodo.aprovadas === 1 ? "aprovada" : "aprovadas"
+              } de ${periodo.geradas} ${periodo.geradas === 1 ? "gerada" : "geradas"}.`
+            : periodo.geradas > 0
+              ? `${periodo.geradas} ${periodo.geradas === 1 ? "arte gerada" : "artes geradas"}, nenhuma aprovada ainda.`
+              : "Nenhuma arte ainda."}
+        </p>
+      </div>
+      {periodo.total > 0 ? (
+        <CustoPorEtapa custos={periodo.custos} />
+      ) : (
+        <p className="text-sm text-[var(--muted)]">Nenhum custo de geração.</p>
+      )}
+    </section>
+  );
+}
+
+// O prazo do pedido na lista: só enquanto ele não foi entregue.
+function SeloPrazo({
+  pedido,
+  hoje,
+}: {
+  pedido: Pedido & { pecas: { status: string; carrossel: unknown }[] | null };
+  hoje: string;
+}) {
+  // As peças já vêm com o carrossel tirado do briefing (ver a consulta acima).
+  if (!pedido.prazo || pedidoEntregue(pedido.pecas ?? [])) return null;
+  const situacao = situacaoDoPrazo(pedido.prazo, hoje);
+  return <span className={`badge ${situacao.tom}`}>{situacao.rotulo}</span>;
 }
 
 function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
