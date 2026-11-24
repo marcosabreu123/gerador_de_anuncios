@@ -46,12 +46,22 @@ const LADO_MAXIMO_PX = 1024;
 // Referência que não abre não pode derrubar a leitura das outras.
 export async function imagemParaLeitura(url: string): Promise<string | null> {
   try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return await bytesParaLeitura(Buffer.from(await res.arrayBuffer()));
+  } catch (e) {
+    console.error("[ler-referencias] falha ao abrir referência:", url, e);
+    return null;
+  }
+}
+
+// A mesma redução, para a imagem que já foi baixada.
+export async function bytesParaLeitura(bytes: Buffer): Promise<string | null> {
+  try {
     // Import aqui dentro de propósito: este arquivo também é carregado pela tela de nova
     // geração, e sharp no topo derrubava a página inteira quando o binário não estava lá.
     const { default: sharp } = await import("sharp");
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const jpeg = await sharp(Buffer.from(await res.arrayBuffer()))
+    const jpeg = await sharp(bytes)
       .rotate()
       .resize({ width: LADO_MAXIMO_PX, height: LADO_MAXIMO_PX, fit: "inside", withoutEnlargement: true })
       .flatten({ background: "#ffffff" })
@@ -59,7 +69,7 @@ export async function imagemParaLeitura(url: string): Promise<string | null> {
       .toBuffer();
     return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
   } catch (e) {
-    console.error("[ler-referencias] falha ao abrir referência:", url, e);
+    console.error("[ler-referencias] falha ao reduzir a imagem:", e);
     return null;
   }
 }

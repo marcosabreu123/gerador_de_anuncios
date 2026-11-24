@@ -34,7 +34,9 @@ export type TipoEntradaImagem =
   | "elemento_extra"
   | "logo_parceiro"
   | "referencia_ajuste"
-  | "capa_carrossel";
+  | "capa_carrossel"
+  | "recorte_pedido"
+  | "layout_pedido";
 
 export interface EntradaImagem {
   base64: string;
@@ -75,6 +77,12 @@ const LABELS_ENTRADA: Record<TipoEntradaImagem, string> = {
   // com cara de peça única (ver gerar-peca.ts).
   capa_carrossel:
     "a capa, primeira lâmina deste mesmo carrossel, já pronta — esta arte é a lâmina seguinte da mesma publicação: siga exatamente o sistema visual da capa (paleta, fundo, estilo da tipografia, tratamento da imagem, elementos gráficos, margens, posição e tamanho da logo) e os mesmos personagens, produto e cenário quando aparecerem, com a composição e os textos desta lâmina descritos abaixo; nenhum texto da capa se repete aqui",
+  // As imagens do pedido vão assim, e não inteiras: o gerador copia o layout de toda
+  // imagem inteira que recebe (ver gerar-peca.ts). Na prática vão com rótulo próprio.
+  recorte_pedido:
+    "um recorte de uma imagem que o operador mandou com o pedido, com um produto da peça — reproduza o que aparece nele com a mesma forma, cores, rótulo e quantidade, dentro da cena descrita abaixo; o fundo de onde ele saiu não entra",
+  layout_pedido:
+    "a imagem que o operador escolheu como modelo de layout — siga a organização dela: onde ficam o título, o produto, o preço, os blocos de informação e a logo, e o tamanho de cada um; os textos, os preços, as fotos, a marca e a logo dela não entram na arte",
 };
 
 function getClient(): OpenAI {

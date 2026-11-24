@@ -5,6 +5,7 @@ import type { LeituraDaArte } from "./ler-arte";
 import { TEXT_PROMPT_BUILDER_MODEL } from "./models";
 import { blocoDeNicho, guiaDoNicho } from "./nichos";
 import { citaONome, mesmoNome } from "@/lib/agencia/logo-parceiro";
+import { PAPEIS_IMAGEM, type PapelImagem } from "@/lib/agencia/types";
 import type { Formato } from "@/lib/types";
 
 // O diretor de arte do app.
@@ -378,16 +379,21 @@ export interface ContextoPeca {
   temFotoProduto: boolean;
   temLogotipo: boolean;
   temReferencia: boolean;
+  // Fotos de produto do cadastro que foram para o gerador. Ausente vale uma, se
+  // temFotoProduto.
+  fotosProduto?: number;
+  // O que mostra cada recorte de produto da arte antiga que foi para o gerador.
+  recortesProduto?: string[];
   // Quando o pedido é de mais de uma peça, a direção precisa ser diferente
   // entre as irmãs — senão o cliente recebe a mesma arte três vezes.
   variacao?: { indice: number; total: number };
-  // "Criar nova versão": o que a arte antiga dizia e como ela era organizada.
+  // "Criar nova arte": o que a arte antiga dizia e como ela era organizada.
   arteAntiga?: LeituraDaArte;
   // Com a arte antiga: false quando o operador não escreveu nada além de mandar a arte.
   operadorEscreveu?: boolean;
-  // Imagem que o operador mandou como referência deste pedido, em data URL. Vai para
-  // o modelo olhar: em texto, ele não teria como saber o que o operador viu nela.
-  imagemDoPedido?: string;
+  // Imagens que o operador mandou com o pedido, cada uma no papel dela (ver
+  // ler-imagens-pedido.ts).
+  imagensDoPedido?: ImagemParaDiretor[];
   // Nomes das logos de programa ou parceiro anexadas porque o pedido as cita, como
   // "CNH do Brasil" (ver logo-parceiro.ts). Entram na peça além da logo da marca.
   logosParceiros?: string[];
@@ -398,6 +404,25 @@ export interface ContextoPeca {
   // outras vêm só como contexto. Da segunda em diante, a capa pronta vai em data
   // URL para o diretor ver o visual que esta lâmina continua.
   carrossel?: { lamina: number; total: number; outras: string; capa?: string };
+}
+
+// Uma imagem do pedido como o diretor a recebe: o que foi para o gerador e o que vem
+// em texto. Só a de layout e a de estilo vêm para ele olhar.
+export interface ImagemParaDiretor {
+  // A posição em que o operador mandou, de 1 a 4.
+  numero: number;
+  usar: PapelImagem[];
+  // O operador marcou os papéis. Sem marcação foi a IA que escolheu pelo pedido.
+  marcada: boolean;
+  // O que mostra cada recorte desta imagem que foi para o gerador.
+  produtos: string[];
+  textos: string[];
+  estilo: string;
+  layout: string;
+  // Foi inteira para o gerador: o layout, ou produtos que não deram recorte.
+  inteira: boolean;
+  // Data URL, para o diretor olhar.
+  imagem?: string;
 }
 
 export interface ResultadoDiretorArte {
@@ -451,19 +476,69 @@ function arteAntigaEmTexto(arte: LeituraDaArte, operadorEscreveu: boolean): stri
     .join("\n\n");
 }
 
-const REFERENCIA_DO_PEDIDO = `A IMAGEM ANEXADA A ESTA MENSAGEM É UMA REFERÊNCIA QUE O OPERADOR ESCOLHEU PARA ESTE PEDIDO.
+// Até 23/11/2026 a imagem do pedido vinha inteira, para o diretor e para o gerador, com
+// a ordem de aproveitar "o tipo de composição". As artes saíam com o layout dela. Agora
+// cada imagem chega no papel que tem, e só a de layout vai inteira para o gerador.
+function imagemDoPedidoEmTexto(img: ImagemParaDiretor, anexadaComo: string | null): string {
+  const papeis = img.usar.map((p) => PAPEIS_IMAGEM[p].rotulo).join(", ");
+  const partes: string[] = [
+    `IMAGEM ${img.numero} DO PEDIDO (${papeis}${img.marcada ? "" : ", escolhido pelo que o pedido diz"})${
+      anexadaComo ? `: é ${anexadaComo}` : ""
+    }.`,
+  ];
+  if (img.produtos.length > 0) {
+    partes.push(
+      `- Produtos: vão para o gerador recortes desta imagem com ${img.produtos.join("; ")}. São os produtos da peça: entram fiéis, com a mesma forma, cor e quantidade, numa cena e numa composição suas. Na ficha, chame-os de "the attached product cutouts".`,
+    );
+  } else if (img.usar.includes("produtos") && img.inteira) {
+    partes.push(
+      '- Produtos: a imagem vai inteira para o gerador, só para mostrar os produtos. Deles vêm a forma, a cor e a quantidade; o fundo, a composição e os textos dela não entram. Na ficha, chame-os de "the products from the attached order image".',
+    );
+  }
+  if (img.textos.length > 0) {
+    partes.push(
+      `- Textos e preços: estas informações são da peça. Nome de produto, preço e condição entram exatamente como estão escritos; título e frase de efeito da imagem só entram se o pedido pedir.\n${img.textos
+        .map((t) => `  - ${t}`)
+        .join("\n")}`,
+    );
+  }
+  if (img.usar.includes("layout")) {
+    partes.push(
+      `- Layout: a imagem vai inteira para o gerador como modelo de organização. Siga a organização dela${
+        img.layout ? `: ${img.layout}` : ""
+      } Os textos, as cores, as fotos, a marca e a logo dela não entram, e a cena é desta peça. Na ficha, diga que a composição segue "the attached layout reference".`,
+    );
+  }
+  if (img.usar.includes("estilo")) {
+    partes.push(
+      `- Estilo: ${img.inteira ? "" : "esta imagem não vai para o gerador. "}Dela vêm o clima, o tipo de imagem, o acabamento e o tratamento dos títulos${
+        img.estilo ? `: ${img.estilo}` : "."
+      } ${
+        img.marcada
+          ? "Nesta peça as cores também vêm dela, e não do cadastro do cliente; as regras de conteúdo e a logo do cliente continuam valendo."
+          : "As cores da marca continuam valendo."
+      } Descreva esse estilo na ficha com as suas palavras. A composição é sua, diferente da dela.`,
+    );
+  }
+  return partes.join("\n");
+}
 
-O PEDIDO MANDA. A peça nasce do que ele diz, e a imagem está aqui para ajudar. Esta peça não é uma nova versão da imagem.
-
-Olhe a imagem e entenda por que ela veio. Se o pedido disser o que aproveitar dela, aproveite exatamente isso. Se não disser, aproveite o estilo: energia, tipo de composição, tratamento do texto, clima e acabamento. A ideia, o layout e os textos desta peça são novos.
-
-Títulos, frases, preços, ofertas e chamadas da imagem ficam de fora, a não ser que o pedido peça. Marca, logo ou produto de outra empresa nunca entram.
-
-Quando a ficha precisar de algo que está na imagem, cite como "the attached reference image": ela também vai para o gerador.`;
+// O texto cita cada imagem que o diretor vê pela posição em que ela foi anexada.
+function imagensDoPedidoEmTexto(imagens: ImagemParaDiretor[]): string {
+  let vistas = 0;
+  const blocos = imagens.map((img) =>
+    imagemDoPedidoEmTexto(img, img.imagem ? `a ${(vistas += 1)}ª imagem anexada a esta mensagem` : null),
+  );
+  return [
+    "IMAGENS QUE O OPERADOR MANDOU COM ESTE PEDIDO. O pedido manda, e cada imagem entra só no papel que tem. Esta peça não é uma nova versão de nenhuma delas: a ideia, a cena e os textos são desta peça. Marca, logo ou produto de outra empresa que apareça nelas nunca entra.",
+    ...blocos,
+  ].join("\n\n");
+}
 
 // O carrossel é uma publicação só: cada lâmina é uma peça, mas o leitor passa de
-// uma para a outra, e elas precisam parecer feitas juntas.
-function carrosselEmTexto(c: NonNullable<ContextoPeca["carrossel"]>): string {
+// uma para a outra, e elas precisam parecer feitas juntas. A capa vem depois das
+// imagens do pedido, quando a mensagem traz as duas.
+function carrosselEmTexto(c: NonNullable<ContextoPeca["carrossel"]>, depoisDeOutras = false): string {
   const papel =
     c.lamina === 1
       ? "Esta é a capa: ela abre o carrossel e define o visual de todas as lâminas. Faça um gancho que dá vontade de passar para o lado, e escolha um sistema visual que as próximas lâminas consigam repetir: a mesma paleta, o mesmo fundo, o mesmo estilo de letra e a logo sempre no mesmo canto."
@@ -473,7 +548,7 @@ function carrosselEmTexto(c: NonNullable<ContextoPeca["carrossel"]>): string {
   return [
     `ESTA PEÇA É A LÂMINA ${c.lamina} DE ${c.total} DE UM CARROSSEL. ${papel} O pedido acima traz o conceito do carrossel e a parte desta lâmina. Os textos desta lâmina entram exatamente como estão, e nenhum texto das outras lâminas entra nela. O cabeçalho "Lâmina ${c.lamina} de ${c.total}" e o papel da lâmina só organizam o roteiro e não aparecem na arte.`,
     c.capa
-      ? 'A IMAGEM ANEXADA É A CAPA DESTE CARROSSEL, JÁ PRONTA. Esta lâmina segue o mesmo sistema visual dela: paleta, fundo, estilo da tipografia, tratamento da imagem, elementos gráficos, margens e a posição e o tamanho da logo. Personagem, produto e cenário que aparecem na capa voltam iguais quando esta lâmina os mostra. A composição é desta lâmina, pensada para o conteúdo dela. Na ficha, diga que a arte segue o visual da primeira lâmina anexada ("the attached first slide"), que também vai para o gerador.'
+      ? `${depoisDeOutras ? "A ÚLTIMA IMAGEM ANEXADA A ESTA MENSAGEM" : "A IMAGEM ANEXADA"} É A CAPA DESTE CARROSSEL, JÁ PRONTA. Esta lâmina segue o mesmo sistema visual dela: paleta, fundo, estilo da tipografia, tratamento da imagem, elementos gráficos, margens e a posição e o tamanho da logo. Personagem, produto e cenário que aparecem na capa voltam iguais quando esta lâmina os mostra. A composição é desta lâmina, pensada para o conteúdo dela. Na ficha, diga que a arte segue o visual da primeira lâmina anexada ("the attached first slide"), que também vai para o gerador.`
       : null,
     c.outras.trim() ? `AS OUTRAS LÂMINAS DO CARROSSEL (só contexto, para não repetir; nenhum texto delas entra nesta peça):\n${c.outras.trim()}` : null,
   ]
@@ -489,11 +564,31 @@ export function dataAtual(): string {
 
 function materiaisEmTexto(ctx: ContextoPeca): string {
   const linhas: string[] = [];
-  linhas.push(
-    ctx.temFotoProduto
-      ? "MATERIAIS: há uma foto real do produto anexada. Use-a como referência do produto (forma, cor, material, rótulo, proporção) e descarte o ambiente e o enquadramento dela."
-      : "MATERIAIS: não há foto do produto. Componha o produto do zero, no tipo de imagem da peça: com realismo fotográfico na foto, desenhado na ilustração.",
-  );
+  const recortes = ctx.recortesProduto ?? [];
+  const fotos = ctx.fotosProduto ?? (ctx.temFotoProduto && recortes.length === 0 ? 1 : 0);
+  // Os produtos das imagens do pedido vêm descritos no bloco delas.
+  const produtosDasImagens = (ctx.imagensDoPedido ?? []).some((i) => i.usar.includes("produtos"));
+  if (fotos === 1) {
+    linhas.push(
+      "MATERIAIS: há uma foto real do produto anexada. Use-a como referência do produto (forma, cor, material, rótulo, proporção) e descarte o ambiente e o enquadramento dela.",
+    );
+  } else if (fotos > 1) {
+    linhas.push(
+      `MATERIAIS: há ${fotos} fotos reais de produto anexadas, que o operador escolheu para esta peça. Os produtos de todas entram, cada um fiel à sua foto (forma, cor, material, rótulo, proporção), a não ser que o pedido diga outra coisa. Descarte o ambiente e o enquadramento delas.`,
+    );
+  }
+  if (recortes.length > 0) {
+    linhas.push(
+      `${fotos > 0 ? "Também vão" : "MATERIAIS: vão"} para o gerador recortes da arte antiga com ${recortes.join("; ")}. São os produtos da peça: entram fiéis, com a mesma forma, cor e quantidade, numa cena e numa composição novas.`,
+    );
+  }
+  if (fotos === 0 && recortes.length === 0) {
+    linhas.push(
+      produtosDasImagens
+        ? "MATERIAIS: os produtos vêm das imagens do pedido, descritas abaixo."
+        : "MATERIAIS: não há foto do produto. Componha o produto do zero, no tipo de imagem da peça: com realismo fotográfico na foto, desenhado na ilustração.",
+    );
+  }
   if (ctx.temLogotipo) {
     linhas.push("A logo da marca está anexada e deve ser reproduzida fielmente como assinatura discreta da peça. Não crie bloco de texto com o nome da empresa.");
   }
@@ -566,6 +661,9 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
     ? `ESTA É A PEÇA ${ctx.variacao.indice + 1} DE ${ctx.variacao.total} do mesmo pedido. ${rotaDeVariacao(ctx.variacao.indice, evento)} As mesmas informações, com um conceito próprio que não repita a ideia das outras peças.`
     : null;
 
+  // As imagens do pedido que o diretor olha: a de layout e a de estilo.
+  const vistasDoPedido = (ctx.imagensDoPedido ?? []).map((i) => i.imagem).filter((url): url is string => Boolean(url));
+
   const identidade = ctx.identidade?.trim()
     ? evento
       ? `O CLIENTE (nesta arte de evento o visual vem do evento; daqui valem o que a empresa é, o tom e as regras de conteúdo):\n${ctx.identidade.trim()}`
@@ -590,15 +688,15 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
     `FORMATO: ${DESCRICAO_FORMATO[ctx.formato]}`,
     materiaisEmTexto(ctx),
     ctx.arteAntiga ? arteAntigaEmTexto(ctx.arteAntiga, ctx.operadorEscreveu ?? true) : null,
-    ctx.imagemDoPedido ? REFERENCIA_DO_PEDIDO : null,
-    ctx.carrossel ? carrosselEmTexto(ctx.carrossel) : null,
+    ctx.imagensDoPedido?.length ? imagensDoPedidoEmTexto(ctx.imagensDoPedido) : null,
+    ctx.carrossel ? carrosselEmTexto(ctx.carrossel, vistasDoPedido.length > 0) : null,
     variacao,
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  // A referência do pedido vem antes da capa: é nessa ordem que os textos acima as citam.
-  const imagens = [ctx.imagemDoPedido, ctx.carrossel?.capa].filter((url): url is string => Boolean(url));
+  // As imagens do pedido vêm antes da capa: é nessa ordem que os textos acima as citam.
+  const imagens = [...vistasDoPedido, ctx.carrossel?.capa].filter((url): url is string => Boolean(url));
 
   // maxRetries 0 porque criarCompletionComRetry já tenta de novo. Somando os
   // retries do SDK, a ficha podia gastar 240s de uma função que vive 120s.

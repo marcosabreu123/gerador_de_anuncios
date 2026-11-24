@@ -3,8 +3,10 @@ import sharp from "sharp";
 import { criarCompletionComRetry } from "./completions";
 import { TEXT_PROMPT_BUILDER_MODEL } from "./models";
 import type { EntradaImagem, TipoEntradaImagem } from "./openai-image";
+import { MAX_RECORTES_POR_IMAGEM, normalizarRecorte, normalizarRecortesDescritos, type Recorte } from "./recortes";
+import type { RecorteDescrito } from "@/lib/agencia/types";
 
-// Leitura de uma arte pronta, para o modo "Criar nova versão".
+// Leitura de uma arte pronta, para o modo "Criar nova arte".
 //
 // A arte antiga NÃO vai para o gerador de imagem. Testado em produção: com ela
 // anexada, mesmo com o prompt proibindo usar a composição, a peça voltava com o
@@ -12,13 +14,10 @@ import type { EntradaImagem, TipoEntradaImagem } from "./openai-image";
 // frase "preserve phone number, address". Aqui um modelo de visão transcreve o
 // que a arte diz, e o diretor de arte cria a peça do zero com essas informações.
 // Produto e logo seguem como recorte, sem carregar o layout junto.
-
-export interface Recorte {
-  x: number;
-  y: number;
-  largura: number;
-  altura: number;
-}
+//
+// Até 23/11/2026 o produto vinha num recorte só, do item central: a arte com três
+// copos de cada sabor voltou com um copo de cada. Agora vêm todos os produtos, com
+// os grupos inteiros.
 
 export interface LeituraDaArte {
   textos: string[];
@@ -26,7 +25,7 @@ export interface LeituraDaArte {
   cores: string[];
   layout: string;
   ladoDoProduto: "esquerda" | "direita" | "centro";
-  recorteProduto: Recorte | null;
+  recortesProduto: RecorteDescrito[];
   recorteLogo: Recorte | null;
 }
 
@@ -35,25 +34,19 @@ const SYSTEM_LEITURA = `Você recebe uma arte publicitária pronta e transcreve 
 Responda SOMENTE com um objeto JSON:
 {
   "textos": ["cada bloco de texto da arte, copiado caractere por caractere, sem corrigir nada"],
-  "produto": "o que está sendo anunciado, descrito para um fotógrafo refazer: forma, cor, material e rótulo",
+  "produto": "o que está sendo anunciado, com a quantidade de cada item, descrito para um fotógrafo refazer: forma, cor, material e rótulo",
   "cores": ["#RRGGBB"],
   "layout": "em uma frase, como a arte está organizada: onde ficam o título, o preço, o produto e a logo",
   "ladoDoProduto": "esquerda, direita ou centro: de que lado da arte está a maior massa do produto",
-  "recorteProduto": { "x": 0.1, "y": 0.2, "largura": 0.5, "altura": 0.6 },
+  "recortesProduto": [{ "mostra": "o que este recorte mostra, com a quantidade", "x": 0.1, "y": 0.2, "largura": 0.5, "altura": 0.6 }],
   "recorteLogo": { "x": 0.8, "y": 0.05, "largura": 0.15, "altura": 0.1 }
 }
 
 "textos" deixa de fora o que faz parte do desenho da logo e o que está impresso no rótulo do produto. Um preço é um bloco só, com a moeda junto do valor: "R$ 29,90", mesmo que a arte desenhe o "R$" menor ou separado.
 "cores" traz de duas a quatro cores que definem a arte.
-Os recortes usam frações da imagem, de 0 a 1, com x e y no canto superior esquerdo. "recorteProduto" cobre o item principal do anúncio e não pode ter nenhum texto da arte dentro: num combo, recorte só o item central. "recorteLogo" cobre só a logo. Se a arte não tiver produto ou logo, ou se não der para recortar sem pegar texto, use null.`;
-
-function normalizarRecorte(bruto: unknown): Recorte | null {
-  if (!bruto || typeof bruto !== "object") return null;
-  const { x, y, largura, altura } = bruto as Record<string, unknown>;
-  const valores = [x, y, largura, altura];
-  if (!valores.every((v) => typeof v === "number" && v >= 0 && v <= 1)) return null;
-  return { x: x as number, y: y as number, largura: largura as number, altura: altura as number };
-}
+Os recortes usam frações da imagem, de 0 a 1, com x e y no canto superior esquerdo.
+"recortesProduto" cobre todos os produtos anunciados, com a quantidade que aparece: três copos lado a lado continuam três copos. Itens juntos vão numa caixa só, e grupos em lugares diferentes da arte, como cada sabor com o seu preço, vão em caixas separadas, no máximo ${MAX_RECORTES_POR_IMAGEM}. Nenhuma caixa pode ter texto da arte dentro, como título, preço ou chamada; o rótulo impresso no produto faz parte dele. Se um grupo não couber numa caixa sem texto, recorte os itens dele separados. "mostra" diz o que está na caixa, como "três copos de açaí com morango e granola". Sem produto, ou se não der para recortar sem pegar texto, use [].
+"recorteLogo" cobre só a logo. Se a arte não tiver logo, ou se não der para recortar sem pegar texto, use null.`;
 
 export async function lerArte(
   arte: EntradaImagem,
@@ -90,14 +83,15 @@ export async function lerArte(
   // melhor do que entregar uma peça sem as informações do cliente.
   if (textos.length === 0) throw new Error("Não consegui ler os textos da arte enviada.");
 
+  const produto = typeof o.produto === "string" ? o.produto.trim() : "";
   return {
     leitura: {
       textos,
-      produto: typeof o.produto === "string" ? o.produto.trim() : "",
+      produto,
       cores: lista(o.cores).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)),
       layout: typeof o.layout === "string" ? o.layout.trim() : "",
       ladoDoProduto: o.ladoDoProduto === "esquerda" || o.ladoDoProduto === "direita" ? o.ladoDoProduto : "centro",
-      recorteProduto: normalizarRecorte(o.recorteProduto),
+      recortesProduto: normalizarRecortesDescritos(o.recortesProduto, produto || "o produto anunciado"),
       recorteLogo: normalizarRecorte(o.recorteLogo),
     },
     uso: {
@@ -108,18 +102,39 @@ export async function lerArte(
   };
 }
 
+// A imagem de pé e sem a orientação no EXIF: o modelo que marca as caixas e o corte
+// precisam ver a mesma coisa. Só refaz o arquivo quando ele está deitado.
+export async function imagemDePe(entrada: EntradaImagem): Promise<EntradaImagem> {
+  try {
+    const imagem = Buffer.from(entrada.base64, "base64");
+    const { orientation } = await sharp(imagem).metadata();
+    if (!orientation || orientation === 1) return entrada;
+    const girada = await sharp(imagem).rotate().toBuffer();
+    return { ...entrada, base64: girada.toString("base64") };
+  } catch {
+    return entrada;
+  }
+}
+
 // Folga em volta do recorte: a caixa que o modelo devolve é aproximada, e cortar
 // a ponta do produto é pior do que levar um pouco de fundo junto.
 const MARGEM = 0.02;
 const LADO_MINIMO_PX = 48;
 
+// Nulo quando o pedaço sai pequeno demais para o gerador reconhecer alguma coisa.
 export async function recortarDaArte(
   arte: EntradaImagem,
   recorte: Recorte,
   tipo: TipoEntradaImagem,
+  rotulo?: string,
 ): Promise<EntradaImagem | null> {
   const imagem = Buffer.from(arte.base64, "base64");
-  const { width, height } = await sharp(imagem).metadata();
+  // Foto de celular chega deitada, com a orientação só no EXIF, e a caixa foi marcada
+  // na imagem de pé: o corte é feito depois de girar, com as medidas já giradas.
+  const meta = await sharp(imagem).metadata();
+  const deitada = (meta.orientation ?? 1) >= 5;
+  const width = deitada ? meta.height : meta.width;
+  const height = deitada ? meta.width : meta.height;
   if (!width || !height) return null;
 
   const esquerda = Math.max(0, recorte.x - MARGEM);
@@ -130,11 +145,11 @@ export async function recortarDaArte(
   const area = {
     left: Math.round(esquerda * width),
     top: Math.round(topo * height),
-    width: Math.round((direita - esquerda) * width),
-    height: Math.round((base - topo) * height),
+    width: Math.min(Math.round((direita - esquerda) * width), width - Math.round(esquerda * width)),
+    height: Math.min(Math.round((base - topo) * height), height - Math.round(topo * height)),
   };
   if (area.width < LADO_MINIMO_PX || area.height < LADO_MINIMO_PX) return null;
 
-  const pedaco = await sharp(imagem).extract(area).png().toBuffer();
-  return { base64: pedaco.toString("base64"), mimeType: "image/png", tipo };
+  const pedaco = await sharp(imagem).rotate().extract(area).png().toBuffer();
+  return { base64: pedaco.toString("base64"), mimeType: "image/png", tipo, ...(rotulo ? { rotulo } : {}) };
 }

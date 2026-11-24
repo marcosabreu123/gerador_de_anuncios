@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { MAX_LAMINAS, MIN_LAMINAS } from "@/lib/agencia/carrossel";
 import { PROMESSAS } from "@/lib/agencia/promessas";
+import { PAPEIS_IMAGEM, type PapelImagem } from "@/lib/agencia/types";
 import { criarCompletionComRetry } from "./completions";
 import { dataAtual } from "./diretor-arte";
 import { leituraParaBriefing, type LeituraDasReferencias } from "./ler-referencias";
@@ -214,9 +215,9 @@ export interface ContextoIdeia {
   // O que as artes de referência mostram. Fica fora da conferência de fidelidade:
   // um preço ou um "grátis" de arte antiga não vale como dado desta peça.
   referencias?: LeituraDasReferencias | null;
-  // Imagem que o operador mandou como referência deste pedido, em data URL. Também
-  // fica fora da conferência de fidelidade, pelo mesmo motivo.
-  imagemDoPedido?: string;
+  // Imagens que o operador mandou com o pedido, em data URL, com o que ele marcou
+  // para usar de cada uma. Vazio é a IA decidir pelo pedido.
+  imagensDoPedido?: { imagem: string; usar: PapelImagem[] }[];
   // Sugestão que o operador dispensou ao pedir outra. Sem ela a segunda
   // tentativa volta quase igual à primeira.
   anterior?: string;
@@ -323,6 +324,34 @@ function instrucaoDoCarrossel(laminas: number): string {
 A capa é o gancho: um título forte que faz o leitor querer passar para o lado, sem entregar o carrossel inteiro. As lâminas do meio desenvolvem a ideia, uma coisa por lâmina, numa ordem que o leitor acompanha sem voltar. A última fecha: a chamada e o contato quando a peça pede ação, ou a frase que amarra a ideia quando não pede. Todo dado que o operador deu entra em alguma lâmina, e nenhum texto se repete entre elas. As lâminas são uma sequência contínua: o mesmo universo, o mesmo produto, os mesmos personagens quando houver, e a cena de cada uma continua a da anterior. Se o operador já dividiu o conteúdo em lâminas, a divisão é dele. Os "titulos" são três opções para o título da capa. "jaEstaBoa" é sempre false.`;
 }
 
+// O que o briefing tira de cada imagem do pedido, pelo papel que o operador marcou. É
+// a mesma divisão que a criação usa (ver ler-imagens-pedido.ts): o produto vira cena,
+// o texto vira dado, e o resto da imagem fica de fora.
+const USO_NO_BRIEFING: Record<PapelImagem, string> = {
+  produtos:
+    "os produtos dela entram na arte, iguais à imagem. Cite-os na ideia visual pelo nome e com a quantidade que aparece, sem descrever como são.",
+  textos:
+    "os nomes, preços e condições dela são dados desta peça, como se o operador tivesse escrito, e entram nos textos da arte exatamente como estão.",
+  layout:
+    "a arte segue a organização desta imagem, com o título, o produto, o preço e a logo nos lugares dela. A ideia visual não propõe outra composição.",
+  estilo: "dela vêm as cores, o clima e o acabamento. A cena e a composição são novas, criadas por você.",
+};
+
+const SEM_PAPEL =
+  "o operador não marcou o que usar. Siga o que a ideia diz desta imagem; se ela não disser nada, use a imagem só para entender o estilo e a intenção.";
+
+function imagensDoPedidoEmTexto(imagens: { usar: PapelImagem[] }[]): string {
+  const linhas = imagens.map((img, i) => {
+    const usos =
+      img.usar.length > 0 ? img.usar.map((p) => `${PAPEIS_IMAGEM[p].rotulo}: ${USO_NO_BRIEFING[p]}`).join(" ") : SEM_PAPEL;
+    return `- Imagem ${i + 1}. ${usos}`;
+  });
+  return `IMAGENS DESTE PEDIDO. O operador mandou ${
+    imagens.length === 1 ? "uma imagem, anexada" : `${imagens.length} imagens, anexadas`
+  } a esta mensagem na ordem abaixo. A ideia dele manda, e de cada imagem entra só o que está dito aqui. Elas não são as referências da marca: o que entrar delas como dado vale para esta peça. Título, frase, preço ou oferta de uma imagem só entram com Textos e preços, ou quando a ideia pede.
+${linhas.join("\n")}`;
+}
+
 function listaDeTextos(valor: unknown, maximo: number): string[] {
   return Array.isArray(valor)
     ? valor.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()).slice(0, maximo)
@@ -384,7 +413,15 @@ export function semTravessaoNovo(valor: string, fonte: string): string {
 //
 // Palavra de promessa só conta no que vai para a arte: o conceito explica a ideia em
 // prosa, e "evita dúvida de última hora" ali disparava o aviso de "última".
-export function avisosDeFidelidade(ideia: string, briefing: string, cadastro: string, naArte = briefing): string[] {
+//
+// Com imagens no pedido, o preço pode ter vindo delas: o aviso continua, e diz isso.
+export function avisosDeFidelidade(
+  ideia: string,
+  briefing: string,
+  cadastro: string,
+  naArte = briefing,
+  comImagens = false,
+): string[] {
   const digitos = (n: string) => n.replace(/\D/g, "");
   const fonte = `${ideia} ${cadastro}`;
   const conhecidos = new Set(numerosDe(fonte).map(digitos));
@@ -397,7 +434,11 @@ export function avisosDeFidelidade(ideia: string, briefing: string, cadastro: st
   const perdidos = new Set(numerosDe(ideia).filter((n) => !noBriefing.has(digitos(n))));
 
   const avisos: string[] = [];
-  if (novos.size > 0) avisos.push(`Não aparece no seu pedido nem no cadastro: ${[...novos].join(", ")}.`);
+  if (novos.size > 0) {
+    avisos.push(
+      `Não aparece no seu pedido nem no cadastro${comImagens ? ", confira se veio das imagens" : ""}: ${[...novos].join(", ")}.`,
+    );
+  }
   if (perdidos.size > 0) avisos.push(`Estava no seu pedido e saiu do briefing: ${[...perdidos].join(", ")}.`);
   return avisos;
 }
@@ -410,6 +451,7 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
 
   const carrossel =
     ctx.laminas && ctx.laminas >= MIN_LAMINAS ? Math.min(Math.round(ctx.laminas), MAX_LAMINAS) : null;
+  const imagens = ctx.imagensDoPedido ?? [];
 
   const usuario = [
     `IDEIA DO OPERADOR: ${ctx.ideia}`,
@@ -432,9 +474,7 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
       ? `FRASES QUE A MARCA JÁ USOU. Servem para sentir a voz. Não repita nenhuma, a menos que o pedido peça:\n${ctx.referencias.jaUsadas.map((f) => `- ${f}`).join("\n")}`
       : null,
     ctx.contatos?.trim() ? `CONTATOS CADASTRADOS:\n${ctx.contatos.trim()}` : null,
-    ctx.imagemDoPedido
-      ? "IMAGEM DE REFERÊNCIA DESTE PEDIDO. Está anexada a esta mensagem: o operador a escolheu para mostrar o jeito que quer. A ideia dele manda. Use a imagem para entender o estilo e a intenção, e não tire dela título, frase, preço ou oferta, a não ser que a ideia peça."
-      : null,
+    imagens.length > 0 ? imagensDoPedidoEmTexto(imagens) : null,
     ctx.anterior?.trim()
       ? `SUGESTÃO QUE O OPERADOR DISPENSOU. Vá por outro caminho, com outra ideia, outro título e outra cena, e não uma reescrita desta. Os dados do pedido continuam os mesmos:\n${ctx.anterior.trim()}`
       : null,
@@ -454,12 +494,16 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
       { role: "system", content: SYSTEM_MELHORAR_IDEIA },
       {
         role: "user",
-        content: ctx.imagemDoPedido
-          ? [
-              { type: "text", text: usuario },
-              { type: "image_url", image_url: { url: ctx.imagemDoPedido, detail: "high" } },
-            ]
-          : usuario,
+        content:
+          imagens.length > 0
+            ? [
+                { type: "text", text: usuario },
+                ...imagens.flatMap((img, i) => [
+                  { type: "text" as const, text: `IMAGEM ${i + 1} DO PEDIDO:` },
+                  { type: "image_url" as const, image_url: { url: img.imagem, detail: "high" as const } },
+                ]),
+              ]
+            : usuario,
       },
     ],
   });
@@ -500,7 +544,17 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
     faltou: listaDeTextos(resposta.faltou, 3),
     // O que só o cliente garante vale mesmo com a ideia aprovada como está.
     avisos: [
-      ...(briefing ? avisosDeFidelidade(ctx.ideia, briefing, cadastro, naArte) : []),
+      // Preço que veio de uma imagem não está no texto do pedido: o aviso fica, e diz
+      // de onde ele pode ter vindo.
+      ...(briefing
+        ? avisosDeFidelidade(
+            ctx.ideia,
+            briefing,
+            cadastro,
+            naArte,
+            imagens.some((i) => i.usar.length === 0 || i.usar.includes("textos")),
+          )
+        : []),
       ...listaDeTextos(resposta.confira, 2),
     ],
     uso: {

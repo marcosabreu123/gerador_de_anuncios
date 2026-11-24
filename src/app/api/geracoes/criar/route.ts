@@ -1,6 +1,9 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { materiaisDisponiveis, tituloDoPedido } from "@/lib/ai/agente-pedido";
+import { lerImagensDoPedido } from "@/lib/ai/ler-imagens-pedido";
+import { imagemParaLeitura } from "@/lib/ai/ler-referencias";
+import { TEXT_PROMPT_BUILDER_MODEL } from "@/lib/ai/models";
 import {
   MAX_LAMINAS,
   MIN_LAMINAS,
@@ -10,7 +13,9 @@ import {
   tituloDaLamina,
   type RoteiroCarrossel,
 } from "@/lib/agencia/carrossel";
+import { custoDaFalha, custoTextoUSD, registrarGeracao } from "@/lib/agencia/custo";
 import { enfileirar } from "@/lib/agencia/fila";
+import { doNossoStorage, imagensEnviadas } from "@/lib/agencia/imagens-pedido";
 import {
   lerTextosObrigatorios,
   objetivoValido,
@@ -23,8 +28,11 @@ import { transcreverPedido } from "@/lib/agencia/transcricao";
 import { diaValido, hojeSP } from "@/lib/datas";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
 import {
+  MAX_FOTOS_PRODUTO,
+  MAX_IMAGENS_PEDIDO,
   PEDIDO_SEM_TEXTO,
   type BriefingPecaManual,
+  type ImagemDoPedido,
   type ModoImagemEnviada,
   type Referencia,
 } from "@/lib/agencia/types";
@@ -40,6 +48,8 @@ export const maxDuration = 120;
 // worker, porque cada imagem leva de 40 a 90 segundos.
 
 const MAX_IMAGENS_POR_PEDIDO = 4;
+
+const MODOS_VALIDOS: ModoImagemEnviada[] = ["referencia", "melhoria_recompositiva", "nova_versao_criativa"];
 
 const FORMATOS_VALIDOS: Formato[] = ["story-9-16", "feed-4-5", "quadrado-1-1"];
 const ESTILOS_VALIDOS: EstiloComunicacao[] = [
@@ -81,7 +91,11 @@ export async function POST(request: NextRequest) {
   let forcarSemSaldo = false;
   let arteBaseUrl: string | undefined;
   let modoTransformacao: ModoImagemEnviada = "referencia";
+  // Até 3 fotos do cadastro. A tela antiga mandava uma só, em produtoRefId.
+  let produtoRefIds: unknown = [];
   let produtoRefId: string | undefined;
+  // Imagens que ajudam o pedido, cada uma com o papel dela: [{ url, usar }].
+  let imagensBrutas: unknown = [];
   let objetivo: ObjetivoArte = "livre";
   // Os campos do objetivo como vieram da tela: { produto: "...", preco: "..." }.
   let camposBrutos: unknown = {};
@@ -105,7 +119,9 @@ export async function POST(request: NextRequest) {
       forcarSemSaldo = form.get("forcarSemSaldo") === "true";
       arteBaseUrl = (form.get("arteBaseUrl") as string) || undefined;
       modoTransformacao = (form.get("modoTransformacao") as ModoImagemEnviada) || modoTransformacao;
+      produtoRefIds = JSON.parse(String(form.get("produtoRefIds") ?? "[]"));
       produtoRefId = (form.get("produtoRefId") as string) || undefined;
+      imagensBrutas = JSON.parse(String(form.get("imagens") ?? "[]"));
       objetivo = objetivoValido(form.get("objetivo"));
       camposBrutos = JSON.parse(String(form.get("campos") ?? "{}"));
       arteDeEvento = form.get("arteDeEvento") === "true";
@@ -132,7 +148,9 @@ export async function POST(request: NextRequest) {
       forcarSemSaldo = body.forcarSemSaldo === true;
       arteBaseUrl = (body.arteBaseUrl as string) || undefined;
       modoTransformacao = (body.modoTransformacao as ModoImagemEnviada) || modoTransformacao;
+      produtoRefIds = body.produtoRefIds ?? [];
       produtoRefId = (body.produtoRefId as string) || undefined;
+      imagensBrutas = body.imagens ?? [];
       objetivo = objetivoValido(body.objetivo);
       camposBrutos = body.campos ?? {};
       arteDeEvento = body.arteDeEvento === true;
@@ -151,12 +169,30 @@ export async function POST(request: NextRequest) {
   if (!obrigatorios) {
     return NextResponse.json({ error: "Um dos campos ficou longo demais para caber na arte." }, { status: 400 });
   }
+  // O worker baixa estas imagens: só valem as do nosso Storage, nos papéis que a tela
+  // oferece (ver imagens-pedido.ts).
+  let imagens = imagensEnviadas(imagensBrutas);
+  if (!imagens) {
+    return NextResponse.json({ error: "Uma das imagens enviadas não serve. Envie de novo." }, { status: 400 });
+  }
+  if (arteBaseUrl && !doNossoStorage(arteBaseUrl)) {
+    return NextResponse.json({ error: "A imagem enviada não serve. Envie de novo." }, { status: 400 });
+  }
+  if (!MODOS_VALIDOS.includes(modoTransformacao)) modoTransformacao = "referencia";
+  // Até 23/11/2026 a referência vinha como arte-base: vira uma imagem do pedido, sem
+  // papel marcado. Melhorar e criar nova arte trabalham sobre uma arte só.
+  if (arteBaseUrl && modoTransformacao === "referencia") {
+    if (!imagens.some((i) => i.url === arteBaseUrl)) imagens = [{ url: arteBaseUrl, usar: [] }, ...imagens].slice(0, MAX_IMAGENS_PEDIDO);
+    arteBaseUrl = undefined;
+  }
+  if (arteBaseUrl) imagens = [];
+
   // Só os campos já dizem o que criar: o pedido em texto sai deles.
   if (!prompt.trim() && obrigatorios.length > 0) {
     prompt = pedidoDosCampos(objetivo, obrigatorios);
   }
-  // Referência só ajuda um pedido: sozinha, ela não diz o que criar.
-  if (!prompt.trim() && (!arteBaseUrl || modoTransformacao === "referencia")) {
+  // Imagem do pedido só ajuda: sozinha, ela não diz o que criar.
+  if (!prompt.trim() && !arteBaseUrl) {
     return NextResponse.json({ error: "Descreva o que você precisa (ou grave o áudio)." }, { status: 400 });
   }
   // Com arte-base o texto é opcional: a escolha de melhorar ou recriar já diz o
@@ -175,9 +211,9 @@ export async function POST(request: NextRequest) {
   // tela monta antes de gerar (ver carrossel.ts).
   let roteiro: RoteiroCarrossel | null = null;
   if (carrossel) {
-    if (arteBaseUrl && modoTransformacao !== "referencia") {
+    if (arteBaseUrl) {
       return NextResponse.json(
-        { error: "No carrossel, a imagem enviada vale só como referência." },
+        { error: "No carrossel, as imagens enviadas só ajudam o pedido: melhorar ou recriar uma arte é coisa de uma peça só." },
         { status: 400 },
       );
     }
@@ -241,13 +277,60 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // As imagens do pedido são lidas uma vez, aqui: as variações e as lâminas usam a
+  // mesma leitura (ver ler-imagens-pedido.ts). Sem ela a imagem iria inteira para o
+  // gerador, que copiaria o layout dela, então a falha volta para a tela.
+  let leituraDasImagens: { modelo: string; entrada: number; saida: number; duracaoMs: number } | null = null;
+  if (imagens.length > 0) {
+    const reduzidas = await Promise.all(imagens.map((i) => imagemParaLeitura(i.url)));
+    if (reduzidas.some((r) => !r)) {
+      return NextResponse.json({ error: "Não consegui abrir uma das imagens enviadas. Envie de novo." }, { status: 400 });
+    }
+    const inicio = Date.now();
+    try {
+      const enviadas: ImagemDoPedido[] = imagens;
+      const { leituras, uso } = await lerImagensDoPedido(
+        reduzidas.map((imagem, i) => ({ imagem: imagem!, usar: enviadas[i].usar })),
+        prompt,
+      );
+      imagens = enviadas.map((imagem, i) => ({ ...imagem, leitura: leituras[i] }));
+      leituraDasImagens = { ...uso, duracaoMs: Date.now() - inicio };
+    } catch (e) {
+      console.error("[/api/geracoes/criar] leitura das imagens:", e);
+      await registrarGeracao({
+        tipo: "texto",
+        etapa: "criacao",
+        modelo: TEXT_PROMPT_BUILDER_MODEL,
+        custoUsd: custoDaFalha(e, custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 4000, 600)),
+        usageRaw: { estimado: true, ...(rascunho ? { rascunho } : {}) },
+        duracaoMs: Date.now() - inicio,
+        sucesso: false,
+        erro: e instanceof Error ? e.message : String(e),
+        clienteId,
+      });
+      return NextResponse.json(
+        {
+          error: "Não consegui ler as imagens enviadas. Tente de novo.",
+          transcricao: origem === "audio" ? prompt : undefined,
+        },
+        { status: 502 },
+      );
+    }
+  }
+
   try {
     const { data: referencias } = await supabase
       .from("referencias")
       .select("*")
       .eq("cliente_id", clienteId);
     const materiais = materiaisDisponiveis((referencias ?? []) as Referencia[]);
-    const produtoDoCliente = (referencias ?? []).some((r) => r.id === produtoRefId && r.tipo === "produto");
+    // Na ordem em que o operador escolheu, só fotos de produto deste cliente.
+    const fotosPedidas = [...(Array.isArray(produtoRefIds) ? produtoRefIds : []), produtoRefId].filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    );
+    const fotosDoCliente = [...new Set(fotosPedidas)]
+      .filter((id) => (referencias ?? []).some((r) => r.id === id && r.tipo === "produto"))
+      .slice(0, MAX_FOTOS_PRODUTO);
 
     const { data: pedido, error: erroPedido } = await supabase
       .from("pedidos")
@@ -270,14 +353,27 @@ export async function POST(request: NextRequest) {
 
     // O áudio e o "Melhorar minha ideia" deste formulário passam a ser deste pedido.
     if (rascunho) await levarCustoDoRascunho(rascunho, clienteId, pedido.id);
+    if (leituraDasImagens) {
+      await registrarGeracao({
+        tipo: "texto",
+        etapa: "criacao",
+        modelo: leituraDasImagens.modelo,
+        custoUsd: custoTextoUSD(leituraDasImagens.modelo, leituraDasImagens.entrada, leituraDasImagens.saida),
+        usageRaw: { entrada: leituraDasImagens.entrada, saida: leituraDasImagens.saida, estimado: false },
+        duracaoMs: leituraDasImagens.duracaoMs,
+        clienteId,
+        pedidoId: pedido.id,
+      });
+    }
 
     const comum = {
       formato,
       estilo,
       intensidade,
       tipoImagem,
-      ...(produtoDoCliente ? { produtoRefId } : {}),
+      ...(fotosDoCliente.length > 0 ? { produtoRefIds: fotosDoCliente } : {}),
       ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
+      ...(imagens.length > 0 ? { imagensPedido: imagens } : {}),
       ...(objetivo !== "livre" ? { objetivo } : {}),
       ...(arteDeEvento ? { arteDeEvento } : {}),
     };

@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { montarPrompt, montarPromptMelhorarArteExistente } from "@/lib/ai/prompt-builder";
-import { montarOrdemDeAjuste, nomeDaReferenciaDoAjuste } from "@/lib/ai/ajuste-arte";
+import { montarOrdemDeAjuste, nomeDaReferenciaDoAjuste, type UsoDaReferencia } from "@/lib/ai/ajuste-arte";
 import {
   INSTRUCAO_ARTE_DE_EVENTO,
   contatosParaInstrucao,
@@ -9,14 +9,21 @@ import {
   instrucaoDeVariacao,
   pedidoManualParaBriefing,
 } from "@/lib/ai/agente-pedido";
-import { DESCRICAO_FORMATO, montarPromptDiretorArte, promptNovoFormato } from "@/lib/ai/diretor-arte";
-import { lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
-import { imagemParaLeitura, leituraParaDiretor } from "@/lib/ai/ler-referencias";
+import {
+  DESCRICAO_FORMATO,
+  montarPromptDiretorArte,
+  promptNovoFormato,
+  type ImagemParaDiretor,
+} from "@/lib/ai/diretor-arte";
+import { imagemDePe, lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
+import { lerImagensDoPedido } from "@/lib/ai/ler-imagens-pedido";
+import { bytesParaLeitura, imagemParaLeitura, leituraParaDiretor } from "@/lib/ai/ler-referencias";
 import { gerarVariacoes, type EntradaImagem } from "@/lib/ai/openai-image";
 import { IMAGE_MODEL, TAMANHO_POR_FORMATO, qualidadeParaEtapa } from "@/lib/ai/models";
 import { dividirRoteiro, outrasLaminas } from "./carrossel";
 import { custoDaFalha, custoImagemPorUso, custoImagemUSD, custoTextoUSD, registrarGeracao } from "./custo";
 import { enfileirar } from "./fila";
+import { arteDoBriefing, fotosDoBriefing, imagensDoBriefing } from "./imagens-pedido";
 import { logosParceirosCitados, mesmoNome } from "./logo-parceiro";
 import { orientacaoDoObjetivo, textosObrigatoriosEmTexto } from "./objetivos";
 import {
@@ -25,6 +32,7 @@ import {
   type BriefingPecaManual,
   type Cliente,
   type EtapaCusto,
+  type ImagemDoPedido,
   type Referencia,
   type VersaoPeca,
 } from "./types";
@@ -83,6 +91,7 @@ async function baixarParceiros(
 // Imagens que o operador anexou ao pedido de ajuste. Cada uma leva o nome que a
 // ordem de edição usa para dizer o que tirar dela. Sem uma delas, a ordem citaria
 // uma imagem que o gerador não recebeu, então a peça falha e a fila tenta de novo.
+// De pé, porque quem escreve a ordem marca nelas as caixas que serão recortadas.
 async function referenciasDoAjuste(urls: string[]): Promise<EntradaImagem[]> {
   const baixadas = await Promise.all(
     urls.map((url, i) =>
@@ -94,17 +103,63 @@ async function referenciasDoAjuste(urls: string[]): Promise<EntradaImagem[]> {
     ),
   );
   if (baixadas.some((b) => !b)) throw new Error("Não consegui abrir uma das imagens anexadas ao ajuste.");
-  return baixadas as EntradaImagem[];
+  return Promise.all((baixadas as EntradaImagem[]).map(imagemDePe));
+}
+
+// Troca as imagens anexadas ao ajuste pelo que a ordem disse que vai de cada uma: o
+// recorte, a imagem inteira só quando o pedido usa o layout dela, ou nada quando o
+// que vem dela já está escrito na ordem. Sem a resposta do modelo, elas vão inteiras.
+async function soOQueOAjusteUsa(entradas: EntradaImagem[], usos: UsoDaReferencia[] | undefined): Promise<void> {
+  if (!usos) return;
+  const anexadas = entradas.filter((e) => e.tipo === "referencia_ajuste");
+  const novas: EntradaImagem[] = [];
+  for (const [i, imagem] of anexadas.entries()) {
+    const uso = usos[i];
+    const nome = nomeDaReferenciaDoAjuste(i + 1);
+    if (!uso) {
+      novas.push(imagem);
+      continue;
+    }
+    if (uso.vai === "nao") continue;
+    if (uso.vai === "recortes") {
+      const recortes = await Promise.all(
+        uso.recortes.map((r, j) =>
+          recortarDaArte(
+            imagem,
+            r,
+            "referencia_ajuste",
+            `${uso.recortes.length > 1 ? `o recorte ${j + 1} de ${uso.recortes.length}` : "um recorte"} da ${nome}, anexada pelo operador, e não a arte a ser editada — mostra ${r.mostra}: reproduza com a mesma forma, cores, detalhes e quantidade, no tamanho, no lugar e na luz que a ordem abaixo indicar; o fundo de onde ele saiu não entra`,
+          ),
+        ),
+      );
+      const validos = recortes.filter((r): r is EntradaImagem => Boolean(r));
+      if (validos.length > 0) {
+        novas.push(...validos);
+        continue;
+      }
+    }
+    // O layout pedido, ou a rede para quando o recorte não serviu: a ordem cita a
+    // imagem, e sem ela o gerador ignoraria a mudança.
+    novas.push({
+      ...imagem,
+      rotulo:
+        uso.vai === "inteira" && uso.layout
+          ? `a ${nome}, anexada pelo operador, e não a arte a ser editada — o pedido usa o layout dela, como a ordem abaixo descreve; texto, preço, marca e logo dela não entram na arte se a ordem não pedir`
+          : `a ${nome}, anexada pelo operador, e não a arte a ser editada — dela entra só ${uso.usar || "o que a ordem abaixo indicar"}; o fundo, a composição, os textos, a marca e a logo dela ficam de fora`,
+    });
+  }
+  entradas.splice(0, entradas.length, ...entradas.filter((e) => e.tipo !== "referencia_ajuste"), ...novas);
 }
 
 // Materiais do cliente que entram como imagem de entrada. Limitado de
 // propósito: cada imagem extra encarece e alonga a chamada. "parceiros" são os
-// nomes das logos de parceiro anexadas, que o diretor de arte precisa encaixar.
+// nomes das logos de parceiro anexadas, que o diretor de arte precisa encaixar, e
+// "fotos", quantas fotos de produto do cadastro foram.
 async function materiaisDaPeca(
   manual: BriefingPecaManual,
   referencias: Referencia[],
-  caminho: { ajustando: boolean; mudandoFormato: boolean; imagemEnviada: boolean },
-): Promise<{ entradas: EntradaImagem[]; parceiros: string[] }> {
+  caminho: { ajustando: boolean; mudandoFormato: boolean; semEstiloDoCliente: boolean },
+): Promise<{ entradas: EntradaImagem[]; parceiros: string[]; fotos: number }> {
   const logo = referencias.find((r) => r.tipo === "logo");
 
   // Logo de programa ou parceiro, como a do CNH do Brasil: só quando o pedido cita o nome.
@@ -129,40 +184,164 @@ async function materiaisDaPeca(
       logo && pedeLogo ? baixarComoEntrada(logo.url, "logotipo") : null,
       referenciasDoAjuste(manual.imagensAjuste ?? []),
     ]);
-    return { entradas: [...(e ? [e] : []), ...entradasParceiros, ...anexadas], parceiros: nomesParceiros };
+    return { entradas: [...(e ? [e] : []), ...entradasParceiros, ...anexadas], parceiros: nomesParceiros, fotos: 0 };
   }
 
-  const produto = referencias.find((r) => r.id === manual.produtoRefId && r.tipo === "produto");
+  // Na ordem em que o operador escolheu. Foto apagada do cadastro depois do pedido
+  // simplesmente não vai.
+  const ids = fotosDoBriefing(manual);
+  const produtos = ids
+    .map((id) => referencias.find((r) => r.id === id && r.tipo === "produto"))
+    .filter((r): r is Referencia => Boolean(r));
 
-  // Referência de estilo só na criação sem imagem: com ela, quem dá o tom é a imagem
-  // enviada. A que o operador cadastrou manda; sem ela vale a última arte aprovada,
-  // que é como os pedidos seguintes saem mais perto do que já agradou. Na arte de
-  // evento nenhuma vai: ela puxaria a peça de volta para a identidade do cliente.
-  const estilo = caminho.imagemEnviada || manual.arteDeEvento
+  // Referência de estilo só quando o pedido não traz o próprio: arte para melhorar ou
+  // recriar, imagem de layout ou de estilo, ou a capa do carrossel. A que o operador
+  // cadastrou manda; sem ela vale a última arte aprovada, que é como os pedidos
+  // seguintes saem mais perto do que já agradou. Na arte de evento nenhuma vai: ela
+  // puxaria a peça de volta para a identidade do cliente.
+  const estilo = caminho.semEstiloDoCliente || manual.arteDeEvento
     ? undefined
     : (referencias.find((r) => r.tipo === "referencia_visual") ??
       referencias.find((r) => r.tipo === "arte_aprovada"));
 
-  const baixadas = await Promise.all([
-    produto && baixarComoEntrada(produto.url, "produto"),
-    logo && baixarComoEntrada(logo.url, "logotipo"),
-    estilo && baixarComoEntrada(estilo.url, "referencia"),
+  const [fotos, outras] = await Promise.all([
+    Promise.all(
+      produtos.map((p, i) =>
+        baixarComoEntrada(
+          p.url,
+          "produto",
+          produtos.length > 1
+            ? `a foto real de um dos produtos da peça (foto ${i + 1} de ${produtos.length}), anexada pelo lojista — use como base fiel, preservando formato, cor e rótulo reais`
+            : undefined,
+        ),
+      ),
+    ),
+    Promise.all([logo && baixarComoEntrada(logo.url, "logotipo"), estilo && baixarComoEntrada(estilo.url, "referencia")]),
   ]);
+  const fotosBaixadas = fotos.filter((e): e is EntradaImagem => Boolean(e));
   return {
-    entradas: [...baixadas.filter((e): e is EntradaImagem => Boolean(e)), ...entradasParceiros],
+    entradas: [...fotosBaixadas, ...outras.filter((e): e is EntradaImagem => Boolean(e)), ...entradasParceiros],
     parceiros: nomesParceiros,
+    fotos: fotosBaixadas.length,
   };
 }
 
-// "Criar nova versão": lê a arte em vez de anexá-la (ver ler-arte.ts) e completa
-// as entradas com o recorte do que o cadastro não trouxe. Produto escolhido pelo
-// operador e logo cadastrada têm prioridade sobre o recorte.
+// Recortes das imagens do pedido numa arte. Cada um é um anexo a mais no gerador.
+const MAX_RECORTES_DO_PEDIDO = 4;
+
+// As imagens que o operador mandou com o pedido, cada uma no papel dela (ver
+// ler-imagens-pedido.ts). Produtos vão recortados, o layout vai inteiro, e textos e
+// estilo vão para o diretor em texto; ele olha só a de layout e a de estilo.
+//
+// No carrossel, os textos já estão no roteiro de cada lâmina, e da segunda lâmina em
+// diante o visual vem da capa: aí só os produtos seguem.
+async function usarImagensDoPedido(
+  imagens: ImagemDoPedido[],
+  pedido: string,
+  entradas: EntradaImagem[],
+  ids: { pecaId: string; pedidoId: string; clienteId: string },
+  etapa: EtapaCusto,
+  lamina: number | undefined,
+): Promise<ImagemParaDiretor[]> {
+  if (imagens.length === 0) return [];
+  const baixadas = await Promise.all(imagens.map((i) => baixarComoEntrada(i.url, "recorte_pedido")));
+  if (baixadas.some((b) => !b)) throw new Error("Não consegui abrir uma das imagens enviadas com o pedido.");
+  const originais = await Promise.all((baixadas as EntradaImagem[]).map(imagemDePe));
+  const reduzidas = await Promise.all(originais.map((o) => bytesParaLeitura(Buffer.from(o.base64, "base64"))));
+
+  // A leitura é feita na criação do pedido. Pedido de antes dela lê aqui.
+  let leituras = imagens.map((i) => i.leitura);
+  if (leituras.some((l) => !l)) {
+    if (reduzidas.some((r) => !r)) throw new Error("Não consegui ler uma das imagens enviadas com o pedido.");
+    const inicio = Date.now();
+    const { leituras: lidas, uso } = await lerImagensDoPedido(
+      reduzidas.map((imagem, i) => ({ imagem: imagem!, usar: imagens[i].usar })),
+      pedido,
+    );
+    await registrarGeracao({
+      tipo: "texto",
+      etapa,
+      modelo: uso.modelo,
+      custoUsd: custoTextoUSD(uso.modelo, uso.entrada, uso.saida),
+      usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false },
+      duracaoMs: Date.now() - inicio,
+      ...ids,
+    });
+    leituras = lidas;
+  }
+
+  let recortesUsados = 0;
+  const paraDiretor: ImagemParaDiretor[] = [];
+  for (const [i, imagem] of imagens.entries()) {
+    const leitura = leituras[i]!;
+    const numero = i + 1;
+    const usar = leitura.usar.filter((p) =>
+      lamina === undefined ? true : lamina > 1 ? p === "produtos" : p !== "textos",
+    );
+    if (usar.length === 0) continue;
+
+    const produtos: string[] = [];
+    let inteira = false;
+    if (usar.includes("produtos")) {
+      for (const r of leitura.produtos) {
+        if (recortesUsados >= MAX_RECORTES_DO_PEDIDO) break;
+        const recorte = await recortarDaArte(
+          originais[i],
+          r,
+          "recorte_pedido",
+          `um recorte da imagem ${numero} que o operador mandou com o pedido — mostra ${r.mostra}, um produto da peça: reproduza com a mesma forma, cores, rótulo e quantidade, dentro da cena descrita abaixo; o fundo de onde ele saiu não entra`,
+        );
+        if (!recorte) continue;
+        entradas.push(recorte);
+        produtos.push(r.mostra);
+        recortesUsados += 1;
+      }
+      // Sem recorte que sirva, a imagem vai inteira só para mostrar os produtos. Com o
+      // layout marcado, ela já vai inteira logo abaixo.
+      if (produtos.length === 0 && !usar.includes("layout")) {
+        entradas.push({
+          ...originais[i],
+          rotulo: `a imagem ${numero} que o operador mandou com o pedido, só para mostrar os produtos da peça — use dela os produtos, com a mesma forma, cores, rótulo e quantidade; o fundo, a composição, os textos, a marca e a logo dela não entram`,
+        });
+        inteira = true;
+      }
+    }
+    if (usar.includes("layout")) {
+      entradas.push({
+        ...originais[i],
+        tipo: "layout_pedido",
+        rotulo: `a imagem ${numero} que o operador mandou com o pedido, escolhida como modelo de layout — siga a organização dela: onde ficam o título, o produto, o preço, os blocos de informação e a logo, e o tamanho de cada um; os textos, os preços, as cores, as fotos, a marca e a logo dela não entram na arte`,
+      });
+      inteira = true;
+    }
+
+    paraDiretor.push({
+      numero,
+      usar,
+      marcada: imagem.usar.length > 0,
+      produtos,
+      textos: usar.includes("textos") ? leitura.textos : [],
+      estilo: usar.includes("estilo") ? leitura.estilo : "",
+      layout: usar.includes("layout") ? leitura.layout : "",
+      inteira,
+      // O diretor olha a de layout e a de estilo: a ficha precisa descrever o que só
+      // se entende vendo.
+      imagem: usar.includes("layout") || usar.includes("estilo") ? (reduzidas[i] ?? undefined) : undefined,
+    });
+  }
+  return paraDiretor;
+}
+
+// "Criar nova arte": lê a arte em vez de anexá-la (ver ler-arte.ts) e completa as
+// entradas com os recortes do que o cadastro não trouxe. Foto de produto escolhida
+// pelo operador e logo cadastrada têm prioridade sobre o recorte. Devolve também o
+// que mostra cada recorte de produto que entrou, para o diretor saber o que tem.
 async function lerArteAntiga(
   arte: EntradaImagem,
   entradas: EntradaImagem[],
   ids: { pecaId: string; pedidoId: string; clienteId: string },
   etapa: EtapaCusto,
-): Promise<LeituraDaArte> {
+): Promise<{ leitura: LeituraDaArte; recortes: string[] }> {
   const inicio = Date.now();
   const { leitura, uso } = await lerArte(arte);
   await registrarGeracao({
@@ -175,15 +354,25 @@ async function lerArteAntiga(
     ...ids,
   });
 
-  if (leitura.recorteProduto && !entradas.some((e) => e.tipo === "produto")) {
-    const produto = await recortarDaArte(arte, leitura.recorteProduto, "produto");
-    if (produto) entradas.push(produto);
+  const recortes: string[] = [];
+  if (!entradas.some((e) => e.tipo === "produto")) {
+    for (const r of leitura.recortesProduto) {
+      const produto = await recortarDaArte(
+        arte,
+        r,
+        "produto",
+        `um recorte da arte antiga do cliente — mostra ${r.mostra}, um produto da peça: reproduza com a mesma forma, cores, rótulo e quantidade, dentro da cena descrita abaixo; o fundo e o layout da arte antiga não entram`,
+      );
+      if (!produto) continue;
+      entradas.push(produto);
+      recortes.push(r.mostra);
+    }
   }
   if (leitura.recorteLogo && !entradas.some((e) => e.tipo === "logotipo")) {
     const logo = await recortarDaArte(arte, leitura.recorteLogo, "logotipo");
     if (logo) entradas.push(logo);
   }
-  return leitura;
+  return { leitura, recortes };
 }
 
 async function subirImagem(clienteId: string, base64: string): Promise<string> {
@@ -250,17 +439,17 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   // 1. Ajuste — o operador pediu uma mudança numa peça entregue. Edita AQUELA imagem
   //    e preserva o resto. Pedido de outro formato refaz a peça na nova proporção.
   // 2. Melhorar arte-base — ele subiu uma peça pronta, que vai anexada.
-  // 3. Criação do zero pelo diretor de arte. "Criar nova versão" cai aqui: a arte
+  // 3. Criação do zero pelo diretor de arte. "Criar nova arte" cai aqui: a arte
   //    enviada é lida, não anexada, e o diretor recria a campanha com o que ela dizia.
-  //    Referência também: o diretor e o gerador veem a imagem, e o pedido manda.
+  //    As imagens do pedido também: cada uma entra no papel dela, e o pedido manda.
   //
   // O ajuste vem primeiro porque é o mais específico: a peça de um ajuste
   // pode ter nascido de uma arte-base, e nesse caso o que vale é a imagem que
   // ele está olhando agora, não a que originou a peça.
   const ajustando = Boolean(manual.ajusteSobreUrl && manual.instrucaoAjuste);
   const mudandoFormato = ajustando && Boolean(manual.formatoNovo);
-  const comoReferencia = !ajustando && Boolean(manual.arteBaseUrl) && manual.modoTransformacao === "referencia";
-  const urlDeEntrada = ajustando ? manual.ajusteSobreUrl : comoReferencia ? undefined : manual.arteBaseUrl;
+  const imagensPedido = ajustando ? [] : imagensDoBriefing(manual);
+  const urlDeEntrada = ajustando ? manual.ajusteSobreUrl : arteDoBriefing(manual);
   const transformandoArte = Boolean(urlDeEntrada);
   const novaVersao = !ajustando && transformandoArte && manual.modoTransformacao === "nova_versao_criativa";
 
@@ -270,22 +459,27 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   const lamina = !ajustando ? manual.carrossel : undefined;
   const capa = lamina && lamina.lamina > 1 ? await capaDoCarrossel(peca.pedido_id) : null;
 
-  const { entradas, parceiros } = await materiaisDaPeca(manual, referencias, {
+  // Imagem de layout ou de estilo dá o tom da peça. Sem leitura, a imagem antiga sem
+  // papel conta como estilo, que é o que a leitura escolhe quando o pedido não diz nada.
+  const estiloDoPedido = imagensPedido.some((i) =>
+    (i.leitura?.usar ?? (i.usar.length > 0 ? i.usar : ["estilo"])).some((p) => p === "layout" || p === "estilo"),
+  );
+
+  const { entradas, parceiros, fotos } = await materiaisDaPeca(manual, referencias, {
     ajustando,
     mudandoFormato,
-    imagemEnviada: transformandoArte || comoReferencia || Boolean(capa),
+    semEstiloDoCliente: transformandoArte || Boolean(capa) || estiloDoPedido,
   });
 
-  let imagemDoPedido: string | undefined;
-  if (comoReferencia) {
-    const [referencia, paraDiretor] = await Promise.all([
-      baixarComoEntrada(manual.arteBaseUrl!, "referencia_pedido"),
-      imagemParaLeitura(manual.arteBaseUrl!),
-    ]);
-    if (!referencia || !paraDiretor) throw new Error("Não consegui abrir a imagem de referência.");
-    entradas.push(referencia);
-    imagemDoPedido = paraDiretor;
-  }
+  const ids = { pecaId: peca.id, pedidoId: peca.pedido_id, clienteId: peca.cliente_id };
+  const imagensDoPedido = await usarImagensDoPedido(
+    imagensPedido,
+    manual.prompt,
+    entradas,
+    ids,
+    etapa,
+    lamina?.lamina,
+  );
 
   let capaParaDiretor: string | undefined;
   if (capa) {
@@ -299,21 +493,15 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   }
 
   let arteAntiga: LeituraDaArte | undefined;
+  let recortesDaArte: string[] = [];
   if (urlDeEntrada) {
     const papel = mudandoFormato ? "arte_novo_formato" : ajustando ? "base" : "arte_melhorar";
     const base = await baixarComoEntrada(urlDeEntrada, papel);
     if (!base) throw new Error("Não consegui ler a arte usada como base.");
     if (novaVersao) {
-      arteAntiga = await lerArteAntiga(
-        base,
-        entradas,
-        {
-          pecaId: peca.id,
-          pedidoId: peca.pedido_id,
-          clienteId: peca.cliente_id,
-        },
-        etapa,
-      );
+      const lida = await lerArteAntiga(await imagemDePe(base), entradas, ids, etapa);
+      arteAntiga = lida.leitura;
+      recortesDaArte = lida.recortes;
     } else {
       // A arte-base vai na frente: é a referência principal da geração.
       entradas.unshift(base);
@@ -352,10 +540,10 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
           arteDoAjuste,
           manual.instrucaoAjuste!,
           entradas.filter((e) => e.tipo === "referencia_ajuste"),
-        ).then((r) => ({
-          prompts: [r.prompt],
-          uso: r.uso,
-        }))
+        ).then(async (r) => {
+          await soOQueOAjusteUsa(entradas, r.referencias);
+          return { prompts: [r.prompt], uso: r.uso };
+        })
       : transformandoArte && !novaVersao
         ? await montarPromptMelhorarArteExistente({
             direcao: "personalizado",
@@ -377,9 +565,11 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
           }).then((r) => ({ prompts: [r.prompt], uso: r.uso }))
         : await criarComDiretorArte(manual, cliente as Cliente, (brandKit as BrandKit) ?? null, {
             ...anexos,
+            fotosProduto: fotos,
+            recortesProduto: recortesDaArte,
             briefingLegado: briefing,
             arteAntiga,
-            imagemDoPedido,
+            imagensDoPedido,
             logosParceiros: parceiros,
             carrossel: lamina
               ? {
@@ -687,9 +877,11 @@ async function criarComDiretorArte(
     temFotoProduto: boolean;
     temLogotipo: boolean;
     temReferencia: boolean;
+    fotosProduto: number;
+    recortesProduto: string[];
     briefingLegado: Parameters<typeof montarPrompt>[0];
     arteAntiga?: LeituraDaArte;
-    imagemDoPedido?: string;
+    imagensDoPedido: ImagemParaDiretor[];
     logosParceiros: string[];
     carrossel?: { lamina: number; total: number; outras: string; capa?: string };
   },
@@ -713,18 +905,21 @@ async function criarComDiretorArte(
       temFotoProduto: ctx.temFotoProduto,
       temLogotipo: ctx.temLogotipo,
       temReferencia: ctx.temReferencia,
+      fotosProduto: ctx.fotosProduto,
+      recortesProduto: ctx.recortesProduto,
       variacao: { indice: manual.variacao ?? 0, total: manual.total ?? 1 },
       arteAntiga: ctx.arteAntiga,
       operadorEscreveu: operadorEscreveu(manual.prompt),
-      imagemDoPedido: ctx.imagemDoPedido,
+      imagensDoPedido: ctx.imagensDoPedido,
       logosParceiros: ctx.logosParceiros,
       carrossel: ctx.carrossel,
     });
     return { prompts: [r.prompt], uso: r.uso };
   } catch (e) {
-    // O montador antigo não conhece os textos da arte lida: a fila tentar de novo
-    // é melhor do que entregar uma peça sem as informações do cliente.
-    if (ctx.arteAntiga) throw e;
+    // O montador antigo não conhece os textos da arte lida nem os das imagens do
+    // pedido: a fila tentar de novo é melhor do que entregar uma peça sem as
+    // informações do cliente.
+    if (ctx.arteAntiga || ctx.imagensDoPedido.some((i) => i.textos.length > 0)) throw e;
     console.error("[gerar-peca] diretor de arte falhou, usando o montador antigo:", e);
     return montarPrompt(ctx.briefingLegado);
   }

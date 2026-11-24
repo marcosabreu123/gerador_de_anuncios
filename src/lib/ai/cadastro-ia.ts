@@ -14,7 +14,7 @@ import {
   type MensagemCadastro,
 } from "@/lib/agencia/cadastro-ia";
 import { criarCompletionComRetry } from "./completions";
-import type { Recorte } from "./ler-arte";
+import type { Recorte } from "./recortes";
 import { TEXT_PROMPT_BUILDER_MODEL } from "./models";
 
 // Cadastro de cliente conversando. O sócio conta da empresa e manda imagens; a IA

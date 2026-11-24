@@ -163,10 +163,59 @@ export interface PlanoPedido {
 // o cliente é o operador, e ele quer pedir exatamente o que precisa.
 
 // O que fazer com a imagem que o operador enviou junto do pedido.
-// referencia: o pedido manda e a imagem é só inspiração.
+// referencia: o pedido manda, e cada imagem entra no papel marcado (ver PapelImagem).
 // melhoria_recompositiva: mesma campanha, composição claramente melhor.
 // nova_versao_criativa: mesmas informações, design recriado do zero.
 export type ModoImagemEnviada = "referencia" | "melhoria_recompositiva" | "nova_versao_criativa";
+
+// O que a geração usa de uma imagem enviada com o pedido. O gerador de imagem copia
+// o layout de tudo o que recebe inteiro, como os testes de 23/11/2026 mostraram.
+// Por isso só o Layout manda a imagem inteira. Produtos vão recortados, e textos e
+// estilo vão escritos.
+export type PapelImagem = "produtos" | "textos" | "layout" | "estilo";
+
+export const PAPEIS_IMAGEM: Record<PapelImagem, { rotulo: string; ajuda: string }> = {
+  produtos: { rotulo: "Produtos", ajuda: "Só os produtos entram na arte, iguais à imagem." },
+  textos: { rotulo: "Textos e preços", ajuda: "Nomes, preços e condições viram informação da arte." },
+  layout: { rotulo: "Layout", ajuda: "A arte segue a organização desta imagem." },
+  estilo: { rotulo: "Estilo", ajuda: "Cores, clima e acabamento, com um layout novo." },
+};
+
+export const PAPEIS_VALIDOS = Object.keys(PAPEIS_IMAGEM) as PapelImagem[];
+
+// Imagens por pedido. Cada uma soma tokens na leitura e, recortada, no gerador.
+export const MAX_IMAGENS_PEDIDO = 4;
+
+// Fotos de produto do cadastro numa arte só.
+export const MAX_FOTOS_PRODUTO = 3;
+
+// Um pedaço de imagem que vai para o gerador, com o que ele mostra. A caixa usa
+// frações da imagem, de 0 a 1, com x e y no canto superior esquerdo.
+export interface RecorteDescrito {
+  mostra: string;
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+}
+
+// O que a IA leu de uma imagem do pedido ao criá-lo (ver ler-imagens-pedido.ts).
+// Fica no briefing: as variações e as lâminas usam a mesma leitura.
+export interface LeituraImagemPedido {
+  // Os papéis que valem: os que o operador marcou, ou os que a IA escolheu pelo pedido.
+  usar: PapelImagem[];
+  produtos: RecorteDescrito[];
+  textos: string[];
+  estilo: string;
+  layout: string;
+}
+
+export interface ImagemDoPedido {
+  url: string;
+  // O que o operador marcou. Vazio: a IA decide pelo pedido.
+  usar: PapelImagem[];
+  leitura?: LeituraImagemPedido;
+}
 
 // O que vira o pedido quando o operador manda a arte sem escrever nada.
 export const PEDIDO_SEM_TEXTO = {
@@ -203,19 +252,25 @@ export interface BriefingPecaManual {
   estilo?: EstiloComunicacao;
   intensidade?: IntensidadeVisual;
   tipoImagem?: TipoImagem;
-  // Foto de produto escolhida para este pedido (id em `referencias`). Sem ela o
-  // produto é composto do zero: o modelo trata o anexo como o produto real da
-  // peça, então anexar a foto errada é pior do que não anexar nenhuma.
+  // Fotos de produto escolhidas para este pedido (ids em `referencias`), até
+  // MAX_FOTOS_PRODUTO. Sem nenhuma o produto é composto do zero: o modelo trata o
+  // anexo como o produto real da peça, então a foto errada é pior do que nenhuma.
+  produtoRefIds?: string[];
+  // Pedidos criados até 23/11/2026 guardavam uma foto só.
   produtoRefId?: string;
-  // Imagem enviada pelo operador junto do pedido: uma inspiração, a peça antiga do
-  // cliente ou algo que ele mandou por WhatsApp. O que a geração faz com ela depende
-  // de modoTransformacao.
+  // A arte pronta que o operador mandou melhorar ou recriar: a peça antiga do
+  // cliente ou algo que ele mandou por WhatsApp. modoTransformacao diz qual dos dois.
   //
   // Isso existia numa tela separada (/melhorar) que gerava imagem sem
   // vincular a cliente nenhum, sem consumir pacote e sem aparecer no rateio.
   // Trazido para cá, vira peça normal: cobra do pacote e registra custo.
+  //
+  // Até 23/11/2026 a referência também vinha por aqui, com o modo "referencia". Esses
+  // briefings são lidos como uma imagem do pedido sem papel marcado.
   arteBaseUrl?: string;
   modoTransformacao?: ModoImagemEnviada;
+  // Imagens que o operador mandou para ajudar o pedido, cada uma com o papel dela.
+  imagensPedido?: ImagemDoPedido[];
   // O que a arte vai ser e os textos que entram nela exatamente como o operador
   // escreveu (ver objetivos.ts). Sem objetivo, o pedido é livre.
   objetivo?: ObjetivoArte;

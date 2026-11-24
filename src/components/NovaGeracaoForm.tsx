@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, ImagePlus, Mic, Minus, Sparkles, Square, WandSparkles } from "lucide-react";
+import { Check, ImagePlus, Mic, Minus, Sparkles, Square, WandSparkles, X } from "lucide-react";
 import { lerRespostaJSON } from "@/lib/fetch-json";
 import GerandoMensagem from "@/components/GerandoMensagem";
 import { TituloCard } from "@/components/ui";
@@ -14,7 +14,16 @@ import { MAX_LAMINAS, MIN_LAMINAS, dividirRoteiro, nomeDaLamina, quantasLaminas 
 import { diaCurto } from "@/lib/agencia/prazos";
 import { DEFINICAO_OBJETIVO, MAX_CARACTERES_CAMPO, OBJETIVOS, type ObjetivoArte } from "@/lib/agencia/objetivos";
 import type { PedidoParaRepetir } from "@/lib/agencia/repetir-pedido";
-import type { ModoImagemEnviada, Referencia } from "@/lib/agencia/types";
+import {
+  MAX_FOTOS_PRODUTO,
+  MAX_IMAGENS_PEDIDO,
+  PAPEIS_IMAGEM,
+  PAPEIS_VALIDOS,
+  type ImagemDoPedido,
+  type ModoImagemEnviada,
+  type PapelImagem,
+  type Referencia,
+} from "@/lib/agencia/types";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
 
 // Tela de produção. O operador escreve ou fala o pedido, ajusta os controles
@@ -67,8 +76,10 @@ const FORMATOS: { valor: Formato; label: string; ajuda: string; proporcao: strin
   { valor: "quadrado-1-1", label: "Quadrado", ajuda: "1:1", proporcao: "1 / 1" },
 ];
 
+// Com uma imagem só, ela pode ser a peça antiga do cliente. "nova_versao_criativa"
+// continua sendo o valor guardado: só o nome na tela mudou.
 const MODOS_DA_IMAGEM: { valor: ModoImagemEnviada; label: string; ajuda: string }[] = [
-  { valor: "referencia", label: "Usar como referência", ajuda: "Seu pedido manda, e a imagem é só inspiração." },
+  { valor: "referencia", label: "Usar no pedido", ajuda: "" },
   {
     valor: "melhoria_recompositiva",
     label: "Melhorar esta arte",
@@ -76,10 +87,14 @@ const MODOS_DA_IMAGEM: { valor: ModoImagemEnviada; label: string; ajuda: string 
   },
   {
     valor: "nova_versao_criativa",
-    label: "Criar nova versão",
-    ajuda: "Mesmas informações, design novo. O que você escrever vale mais que a arte.",
+    label: "Criar nova arte",
+    ajuda: "Mesmas informações, layout novo. O que você escrever vale mais que a arte.",
   },
 ];
+
+// O gerador copia o layout de toda imagem que recebe inteira. Por isso cada imagem vai
+// só no papel marcado, e só o Layout manda a imagem inteira (ver ler-imagens-pedido.ts).
+const AJUDA_DOS_PAPEIS = "Sem marcar, a IA decide pelo pedido. Só o Layout copia a organização da imagem.";
 
 const ESTILOS: { valor: EstiloComunicacao; label: string }[] = [
   { valor: "ia_decide", label: "IA decide" },
@@ -166,19 +181,33 @@ export default function NovaGeracaoForm({
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [podeForcar, setPodeForcar] = useState(false);
-  // Imagem enviada junto do pedido. O modo diz o que a geração faz com ela.
-  const [arteBaseUrl, setArteBaseUrl] = useState<string | null>(repetir?.arteBaseUrl ?? null);
+  // Imagens enviadas com o pedido, cada uma com o que usar dela. Com uma imagem só, o
+  // modo pode fazer dela a arte a melhorar ou a recriar.
+  const [imagens, setImagens] = useState<ImagemDoPedido[]>(() =>
+    repetir?.arteBaseUrl ? [{ url: repetir.arteBaseUrl, usar: [] }] : (repetir?.imagens ?? []),
+  );
   const [modoTransformacao, setModoTransformacao] = useState<ModoImagemEnviada>(
     repetir?.modoTransformacao ?? "referencia",
   );
-  const [subindoArte, setSubindoArte] = useState(false);
-  // Com uma foto só ela já vem marcada. Com várias, a escolha é do operador: o
-  // modelo trata o anexo como o produto da peça, e a foto errada estraga a arte.
-  // Ao repetir, vale a escolha do pedido antigo, inclusive "Nenhuma", se a foto ainda existir.
-  const [produtoRefId, setProdutoRefId] = useState<string | null>(() => {
-    if (repetir) return fotosProduto.some((f) => f.id === repetir.produtoRefId) ? repetir.produtoRefId : null;
-    return fotosProduto.length === 1 ? fotosProduto[0].id : null;
+  const [subindoImagem, setSubindoImagem] = useState(false);
+  const [avisoImagens, setAvisoImagens] = useState<string | null>(null);
+  // As fotos de produto do cadastro, que a tela adiciona e tira sem recarregar.
+  const [fotos, setFotos] = useState<Referencia[]>(fotosProduto);
+  // Até 3 fotos, na ordem marcada. Com uma foto só no cadastro ela já vem marcada. Com
+  // várias, a escolha é do operador: a foto errada estraga a arte. Ao repetir, vale a
+  // escolha do pedido antigo, inclusive nenhuma, com as fotos que ainda existem.
+  const [produtoRefIds, setProdutoRefIds] = useState<string[]>(() => {
+    if (repetir) return repetir.produtoRefIds.filter((id) => fotosProduto.some((f) => f.id === id));
+    return fotosProduto.length === 1 ? [fotosProduto[0].id] : [];
   });
+  const [subindoFoto, setSubindoFoto] = useState(false);
+  const [removendoFoto, setRemovendoFoto] = useState<string | null>(null);
+  const [avisoFotos, setAvisoFotos] = useState<string | null>(null);
+  // Melhorar ou recriar parte da arte enviada, que é uma só e fora do carrossel. No
+  // pedido, as imagens só ajudam.
+  const mostraModos = imagens.length === 1 && !carrossel;
+  const trabalhaSobreArte = mostraModos && modoTransformacao !== "referencia";
+  const produtosDasImagens = !trabalhaSobreArte && imagens.some((i) => i.usar.includes("produtos"));
   const [sugestao, setSugestao] = useState<SugestaoDeBriefing | null>(null);
   const [melhorando, setMelhorando] = useState(false);
   const [erroMelhoria, setErroMelhoria] = useState<string | null>(null);
@@ -291,9 +320,9 @@ export default function NovaGeracaoForm({
   }
 
   // O carrossel muda o que o "Melhorar" devolve, então a sugestão aberta não serve
-  // mais. A imagem enviada vira referência: melhorar ou recriar uma arte é coisa de
-  // uma peça só. Story não é formato de carrossel, mas fica à mão para quem quiser
-  // uma sequência de stories.
+  // mais. A imagem enviada passa a ajudar o pedido: melhorar ou recriar uma arte é
+  // coisa de uma peça só. Story não é formato de carrossel, mas fica à mão para quem
+  // quiser uma sequência de stories.
   function mudarPublicacao(valor: boolean) {
     if (valor === carrossel) return;
     setCarrossel(valor);
@@ -324,6 +353,114 @@ export default function NovaGeracaoForm({
     anexarTranscricaoRef.current = anexarTranscricao;
   });
 
+  // Uma por vez: se uma falhar, as que já subiram ficam no pedido.
+  async function adicionarImagens(arquivos: File[]) {
+    const vagas = MAX_IMAGENS_PEDIDO - imagens.length;
+    if (arquivos.length === 0 || vagas <= 0) return;
+    const enviar = arquivos.slice(0, vagas);
+    setSubindoImagem(true);
+    setAvisoImagens(
+      arquivos.length > vagas ? `Vão até ${MAX_IMAGENS_PEDIDO} imagens por pedido. Entraram as ${vagas} primeiras.` : null,
+    );
+    // Melhorar e recriar trabalham sobre uma arte só.
+    if (imagens.length + enviar.length > 1) setModoTransformacao("referencia");
+    try {
+      for (const arquivo of enviar) {
+        const url = await enviarImagemParaStorage(arquivo, `artes-base/${clienteId}`);
+        setImagens((atual) => (atual.length < MAX_IMAGENS_PEDIDO ? [...atual, { url, usar: [] }] : atual));
+      }
+    } catch (err) {
+      setAvisoImagens(err instanceof Error ? err.message : "Falha ao enviar a imagem.");
+    } finally {
+      setSubindoImagem(false);
+    }
+  }
+
+  function tirarImagem(url: string) {
+    setImagens((atual) => atual.filter((i) => i.url !== url));
+    setAvisoImagens(null);
+  }
+
+  // O Layout vale para uma imagem só: marcar em outra tira da anterior.
+  function alternarPapel(url: string, papel: PapelImagem) {
+    setImagens((atual) =>
+      atual.map((img) => {
+        if (img.url !== url) {
+          return papel === "layout" && img.usar.includes("layout")
+            ? { ...img, usar: img.usar.filter((p) => p !== "layout") }
+            : img;
+        }
+        const usar = img.usar.includes(papel) ? img.usar.filter((p) => p !== papel) : [...img.usar, papel];
+        return { ...img, usar: PAPEIS_VALIDOS.filter((p) => usar.includes(p)) };
+      }),
+    );
+  }
+
+  function alternarFoto(id: string) {
+    setAvisoFotos(null);
+    if (produtoRefIds.includes(id)) {
+      setProdutoRefIds(produtoRefIds.filter((f) => f !== id));
+      return;
+    }
+    if (produtoRefIds.length >= MAX_FOTOS_PRODUTO) {
+      setAvisoFotos(`Até ${MAX_FOTOS_PRODUTO} fotos por arte. Desmarque uma para trocar.`);
+      return;
+    }
+    setProdutoRefIds([...produtoRefIds, id]);
+  }
+
+  // A foto nova vai para o cadastro do cliente, como no envio de materiais, e já entra
+  // marcada se couber.
+  async function adicionarFotos(arquivos: File[]) {
+    if (arquivos.length === 0) return;
+    setSubindoFoto(true);
+    setAvisoFotos(null);
+    try {
+      for (const arquivo of arquivos) {
+        const url = await enviarImagemParaStorage(arquivo, `clientes/${clienteId}/produto`);
+        const res = await fetch("/api/referencias", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clienteId, tipo: "produto", url, descricao: arquivo.name }),
+        });
+        const json = await lerRespostaJSON<{ error?: string; referencia?: Referencia }>(res);
+        if (!res.ok || !json.referencia) throw new Error(json.error ?? "Foto enviada, mas não consegui guardar no cliente.");
+        const nova = json.referencia;
+        setFotos((atual) => [nova, ...atual]);
+        setProdutoRefIds((atual) => (atual.length < MAX_FOTOS_PRODUTO ? [...atual, nova.id] : atual));
+      }
+    } catch (err) {
+      setAvisoFotos(err instanceof Error ? err.message : "Falha ao enviar a foto.");
+    } finally {
+      setSubindoFoto(false);
+    }
+  }
+
+  // Tira do cadastro, não só desta arte: por isso pergunta antes.
+  async function tirarFoto(foto: Referencia) {
+    if (!window.confirm("Tirar esta foto do cadastro do cliente? Ela sai dos materiais dele também.")) return;
+    setRemovendoFoto(foto.id);
+    setAvisoFotos(null);
+    try {
+      const res = await fetch("/api/referencias", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: foto.id, clienteId }),
+      });
+      // 404 é foto que alguém já tirou: some da tela do mesmo jeito.
+      if (!res.ok && res.status !== 404) {
+        const json = await lerRespostaJSON<{ error?: string }>(res);
+        throw new Error(json.error ?? "Não consegui tirar a foto.");
+      }
+      setFotos((atual) => atual.filter((f) => f.id !== foto.id));
+      setProdutoRefIds((atual) => atual.filter((id) => id !== foto.id));
+    } catch (err) {
+      setAvisoFotos(err instanceof Error ? err.message : "Não consegui tirar a foto.");
+    } finally {
+      setRemovendoFoto(null);
+    }
+  }
+
   async function melhorar() {
     setMelhorando(true);
     setErroMelhoria(null);
@@ -338,7 +475,7 @@ export default function NovaGeracaoForm({
           campos: camposPreenchidos,
           anterior: sugestao?.briefing,
           rascunho,
-          ...(arteBaseUrl ? { imagemUrl: arteBaseUrl } : {}),
+          ...(imagens.length > 0 ? { imagens: imagens.map(({ url, usar }) => ({ url, usar })) } : {}),
           ...(arteDeEvento ? { arteDeEvento: true } : {}),
           ...(carrossel ? { laminas } : {}),
         }),
@@ -417,8 +554,12 @@ export default function NovaGeracaoForm({
           forcarSemSaldo,
           rascunho,
           ...(arteDeEvento ? { arteDeEvento: true } : {}),
-          ...(produtoRefId ? { produtoRefId } : {}),
-          ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
+          ...(produtoRefIds.length > 0 ? { produtoRefIds } : {}),
+          ...(trabalhaSobreArte
+            ? { arteBaseUrl: imagens[0].url, modoTransformacao }
+            : imagens.length > 0
+              ? { imagens: imagens.map(({ url, usar }) => ({ url, usar })) }
+              : {}),
           ...(prazo ? { prazo } : {}),
           ...(carrossel ? { carrossel: true } : {}),
         }),
@@ -469,15 +610,14 @@ export default function NovaGeracaoForm({
   const semCredito = !emTeste && saldoDisponivel < 1;
   const bloqueadoSemSaldo = semCredito && !ehSocio;
   const semIdentidade = !arteDeEvento && materiais.some((m) => m.tipo === "identidade" && !m.tem);
-  const materiaisDaArte = materiais.map((m) => ({
-    ...m,
-    fora: arteDeEvento && m.tem && FORA_DA_ARTE_DE_EVENTO.includes(m.tipo),
-  }));
+  // As fotos de produto mudam nesta tela, sem recarregar a página.
+  const materiaisDaArte = materiais.map((m) => {
+    const tem = m.tipo === "produto" ? fotos.length > 0 : m.tem;
+    return { ...m, tem, fora: arteDeEvento && tem && FORA_DA_ARTE_DE_EVENTO.includes(m.tipo) };
+  });
   const proporcao = FORMATOS.find((f) => f.valor === formato)?.proporcao;
   const aprovacaoPendente = Boolean(sugestao?.briefing);
   const palavras = prompt.trim() ? prompt.trim().split(/\s+/).length : 0;
-  // Melhorar ou recriar parte da arte enviada. Como referência, ela só ajuda o pedido.
-  const trabalhaSobreArte = Boolean(arteBaseUrl) && modoTransformacao !== "referencia";
   // Sobre a arte a informação da campanha vem dela, que a melhoria não enxerga. Com
   // os campos preenchidos, o texto curto é só complemento.
   const ideiaCurta =
@@ -731,120 +871,207 @@ export default function NovaGeracaoForm({
           )}
         </section>
 
-        <div className={`grid grid-cols-1 gap-4 ${fotosProduto.length > 0 ? "lg:grid-cols-2" : ""}`}>
-          {/* Opcional e recolhido no visual, porque a maioria das gerações é do zero.
-              É por aqui que entra uma inspiração para o pedido, ou a peça antiga
-              quando o cliente pede "melhora essa aí". */}
-          <section className="card p-5 flex flex-col gap-3 min-w-0">
-            <TituloCard titulo="Enviar uma imagem" descricao="Opcional. Uma referência para o pedido, ou a peça antiga do cliente." />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Opcional, porque a maioria das gerações é do zero. É por aqui que entram os
+              produtos, os preços, um layout ou um estilo para o pedido, ou a peça antiga
+              quando o cliente pede "melhora essa aí". Com imagens, o cartão ocupa a
+              linha toda: os papéis de cada uma precisam de espaço. */}
+          <section className={`card p-5 flex flex-col gap-3 min-w-0 ${imagens.length > 0 ? "lg:col-span-2" : ""}`}>
+            <TituloCard
+              titulo="Imagens do pedido"
+              descricao={`Opcional. Até ${MAX_IMAGENS_PEDIDO} imagens com produtos, preços, um layout ou um estilo para seguir, ou a peça antiga do cliente.`}
+            />
 
-            {arteBaseUrl ? (
-              <div className="flex items-start gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={arteBaseUrl} alt="Imagem enviada" className="w-20 rounded-lg shrink-0" />
-                <div className="flex flex-col gap-2 flex-1 min-w-0">
-                  {/* Melhorar ou recriar uma arte é trabalho de uma peça só. */}
-                  {carrossel ? (
-                    <p className="text-[13px] text-[var(--muted)]">
-                      No carrossel a imagem é só inspiração: o visual das lâminas sai da capa.
-                    </p>
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap gap-2">
-                        {MODOS_DA_IMAGEM.map((m) => (
-                          <Opcao
-                            key={m.valor}
-                            ativo={modoTransformacao === m.valor}
-                            onClick={() => setModoTransformacao(m.valor)}
-                          >
-                            {m.label}
-                          </Opcao>
-                        ))}
-                      </div>
-                      <p className="text-[13px] text-[var(--muted)]">
-                        {MODOS_DA_IMAGEM.find((m) => m.valor === modoTransformacao)?.ajuda}
-                      </p>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setArteBaseUrl(null)}
-                    className="text-[13px] text-[var(--muted)] hover:text-[var(--foreground)] underline self-start"
-                  >
-                    Remover imagem
-                  </button>
-                </div>
-              </div>
-            ) : (
+            {imagens.length > 0 && (
+              <ul className="flex flex-col gap-3">
+                {imagens.map((img, i) => (
+                  <li key={img.url} className="flex items-start gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={img.url}
+                      alt={`Imagem ${i + 1} do pedido`}
+                      className="w-16 h-16 object-cover rounded-lg shrink-0 bg-[var(--surface-muted)]"
+                    />
+                    <div className="flex flex-col gap-2 flex-1 min-w-0">
+                      {mostraModos && (
+                        <div role="group" aria-label="O que fazer com a imagem" className="flex flex-wrap gap-2">
+                          {MODOS_DA_IMAGEM.map((m) => (
+                            <Opcao key={m.valor} ativo={modoTransformacao === m.valor} onClick={() => setModoTransformacao(m.valor)}>
+                              {m.label}
+                            </Opcao>
+                          ))}
+                        </div>
+                      )}
+                      {trabalhaSobreArte ? (
+                        <p className="text-[13px] text-[var(--muted)]">
+                          {MODOS_DA_IMAGEM.find((m) => m.valor === modoTransformacao)?.ajuda}
+                        </p>
+                      ) : (
+                        <div
+                          role="group"
+                          aria-label={`O que usar da imagem ${i + 1}`}
+                          className="flex flex-wrap items-center gap-1.5"
+                        >
+                          {/* Com os modos acima, o rótulo separa as duas escolhas. */}
+                          {mostraModos && <span className="text-[12.5px] text-[var(--muted)] mr-0.5">Usar dela:</span>}
+                          {PAPEIS_VALIDOS.map((papel) => {
+                            const ativo = img.usar.includes(papel);
+                            return (
+                              <button
+                                key={papel}
+                                type="button"
+                                onClick={() => alternarPapel(img.url, papel)}
+                                aria-pressed={ativo}
+                                title={PAPEIS_IMAGEM[papel].ajuda}
+                                className={`chip min-h-[30px] px-2.5 text-[12.5px] ${ativo ? "chip-selected" : ""}`}
+                              >
+                                {ativo && <Check size={12} aria-hidden="true" />}
+                                {PAPEIS_IMAGEM[papel].rotulo}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => tirarImagem(img.url)}
+                        className="text-[13px] text-[var(--muted)] hover:text-[var(--foreground)] underline self-start"
+                      >
+                        Tirar imagem
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {!trabalhaSobreArte && imagens.length > 0 && (
+              <p className="text-[13px] text-[var(--muted)]">
+                {AJUDA_DOS_PAPEIS}
+                {carrossel && " No carrossel, os textos das imagens entram pelo roteiro, e o Layout e o Estilo valem para a capa."}
+              </p>
+            )}
+
+            {!trabalhaSobreArte && imagens.length < MAX_IMAGENS_PEDIDO && (
               <>
                 <input
                   type="file"
                   accept="image/*"
-                  id="arte-base"
+                  multiple
+                  id="imagens-pedido"
                   className="hidden"
-                  disabled={subindoArte}
-                  onChange={async (e) => {
-                    const arquivo = e.target.files?.[0];
-                    if (!arquivo) return;
-                    setSubindoArte(true);
-                    setErro(null);
-                    try {
-                      setArteBaseUrl(await enviarImagemParaStorage(arquivo, `artes-base/${clienteId}`));
-                    } catch (err) {
-                      setErro(err instanceof Error ? err.message : "Falha ao enviar a arte.");
-                    } finally {
-                      setSubindoArte(false);
-                      e.target.value = "";
-                    }
+                  disabled={subindoImagem}
+                  onChange={(e) => {
+                    const arquivos = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    void adicionarImagens(arquivos);
                   }}
                 />
                 <label
-                  htmlFor="arte-base"
-                  className={`flex items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] px-4 py-5 text-sm font-medium cursor-pointer hover:bg-[var(--surface-muted)] transition-colors ${
-                    subindoArte ? "opacity-60 pointer-events-none" : ""
-                  }`}
+                  htmlFor="imagens-pedido"
+                  className={`flex items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] px-4 text-sm font-medium cursor-pointer hover:bg-[var(--surface-muted)] transition-colors ${
+                    imagens.length > 0 ? "py-3" : "py-5"
+                  } ${subindoImagem ? "opacity-60 pointer-events-none" : ""}`}
                 >
-                  {subindoArte ? (
+                  {subindoImagem ? (
                     <span className="spinner" aria-hidden="true" />
                   ) : (
                     <ImagePlus size={16} className="text-[var(--muted)]" aria-hidden="true" />
                   )}
-                  {subindoArte ? "Enviando…" : "Enviar imagem"}
+                  {subindoImagem ? "Enviando…" : imagens.length > 0 ? "Adicionar imagem" : "Enviar imagens"}
                 </label>
               </>
             )}
+
+            {avisoImagens && <p className="text-[13px] text-[var(--danger)]">{avisoImagens}</p>}
           </section>
 
-          {fotosProduto.length > 0 && (
-            <section className="card p-5 flex flex-col gap-3 min-w-0">
-              <TituloCard
-                titulo="Foto do produto"
-                descricao={`A foto escolhida vira o produto da arte. ${
-                  trabalhaSobreArte ? "Sem foto, vale o produto da arte enviada." : "Sem foto, a IA compõe o produto do pedido."
-                }`}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Opcao ativo={produtoRefId === null} onClick={() => setProdutoRefId(null)}>
+          <section className={`card p-5 flex flex-col gap-3 min-w-0 ${imagens.length > 0 ? "lg:col-span-2" : ""}`}>
+            <TituloCard
+              titulo="Fotos do produto"
+              descricao={`Até ${MAX_FOTOS_PRODUTO} por arte, na ordem em que você marcar. Sem foto, ${
+                produtosDasImagens
+                  ? "os produtos vêm das imagens do pedido."
+                  : trabalhaSobreArte
+                    ? "vale o produto da arte enviada."
+                    : "a IA compõe o produto do pedido."
+              }`}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {fotos.length > 0 && (
+                <Opcao ativo={produtoRefIds.length === 0} onClick={() => setProdutoRefIds([])}>
                   Nenhuma
                 </Opcao>
-                {fotosProduto.map((foto) => (
-                  <button
-                    key={foto.id}
-                    type="button"
-                    onClick={() => setProdutoRefId(foto.id)}
-                    title={foto.descricao ?? "Foto do produto"}
-                    aria-pressed={produtoRefId === foto.id}
-                    className={`rounded-[10px] overflow-hidden border-2 ${
-                      produtoRefId === foto.id ? "border-[var(--foreground)]" : "border-transparent"
-                    }`}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={foto.url} alt={foto.descricao ?? "Foto do produto"} className="w-14 h-14 object-cover" />
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+              )}
+              {fotos.map((foto) => {
+                const ordem = produtoRefIds.indexOf(foto.id);
+                return (
+                  <div key={foto.id} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => alternarFoto(foto.id)}
+                      title={foto.descricao ?? "Foto do produto"}
+                      aria-pressed={ordem >= 0}
+                      disabled={removendoFoto === foto.id}
+                      className={`block rounded-[10px] overflow-hidden border-2 disabled:opacity-50 ${
+                        ordem >= 0 ? "border-[var(--foreground)]" : "border-transparent"
+                      }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={foto.url} alt={foto.descricao ?? "Foto do produto"} className="w-14 h-14 object-cover" />
+                    </button>
+                    {ordem >= 0 && (
+                      <span
+                        className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1 text-[11px] leading-4 text-white tabular-nums"
+                        aria-hidden="true"
+                      >
+                        {ordem + 1}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void tirarFoto(foto)}
+                      disabled={removendoFoto !== null}
+                      title="Tirar do cadastro"
+                      className="absolute -top-1.5 -right-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-[var(--foreground)] text-[var(--background)] disabled:opacity-50"
+                    >
+                      <X size={12} aria-hidden="true" />
+                      <span className="sr-only">Tirar esta foto do cadastro</span>
+                    </button>
+                  </div>
+                );
+              })}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                id="fotos-produto"
+                className="hidden"
+                disabled={subindoFoto}
+                onChange={(e) => {
+                  const arquivos = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  void adicionarFotos(arquivos);
+                }}
+              />
+              <label
+                htmlFor="fotos-produto"
+                title="Adicionar foto ao cadastro"
+                className={`flex items-center justify-center gap-2 rounded-[10px] border border-dashed border-[var(--border-strong)] cursor-pointer hover:bg-[var(--surface-muted)] transition-colors text-[13px] font-medium ${
+                  fotos.length > 0 ? "w-14 h-14" : "px-4 py-3"
+                } ${subindoFoto ? "opacity-60 pointer-events-none" : ""}`}
+              >
+                {subindoFoto ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <ImagePlus size={16} className="text-[var(--muted)]" aria-hidden="true" />
+                )}
+                {fotos.length > 0 ? <span className="sr-only">Adicionar foto</span> : subindoFoto ? "Enviando…" : "Adicionar foto"}
+              </label>
+            </div>
+            <p className="text-[13px] text-[var(--muted)]">As fotos ficam no cadastro do cliente: o que você adicionar ou tirar aqui vale para os próximos pedidos.</p>
+            {avisoFotos && <p className="text-[13px] text-[var(--danger)]">{avisoFotos}</p>}
+          </section>
         </div>
 
         <section className="card p-5 grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5">

@@ -584,9 +584,10 @@ export default function PecasDoPedido({
                         ))}
                       </div>
                       <p className="text-[13px] text-[var(--muted)]">
+                        {/* A ordem recorta da imagem só o que o texto pede (ver ajuste-arte.ts). */}
                         {anexos.length > 1
-                          ? "Diga no texto o que usar de cada imagem, pelo número."
-                          : "Diga no texto o que usar da imagem."}
+                          ? "Diga no texto o que usar de cada imagem, pelo número. Só entra o que você pedir: o layout de uma imagem só vale se você mandar seguir."
+                          : "Diga no texto o que usar da imagem. Só entra o que você pedir: o layout dela só vale se você mandar seguir."}
                       </p>
                     </div>
                   )}

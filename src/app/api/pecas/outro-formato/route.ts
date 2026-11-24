@@ -1,6 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { enfileirar } from "@/lib/agencia/fila";
+import { fotosDoBriefing } from "@/lib/agencia/imagens-pedido";
 import { bloqueioDeGeracao, saldoDoCliente } from "@/lib/agencia/pacotes";
 import type { BriefingPecaManual } from "@/lib/agencia/types";
 import { FORMATOS, type Formato } from "@/lib/types";
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
     ...(base.estilo ? { estilo: base.estilo } : {}),
     ...(base.intensidade ? { intensidade: base.intensidade } : {}),
     ...(base.tipoImagem ? { tipoImagem: base.tipoImagem } : {}),
-    ...(base.produtoRefId ? { produtoRefId: base.produtoRefId } : {}),
+    ...(fotosDoBriefing(base).length > 0 ? { produtoRefIds: fotosDoBriefing(base) } : {}),
     ...(base.objetivo ? { objetivo: base.objetivo } : {}),
     ...(base.obrigatorios?.length ? { obrigatorios: base.obrigatorios } : {}),
     variacao: 0,

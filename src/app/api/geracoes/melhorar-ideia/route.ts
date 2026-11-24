@@ -6,6 +6,7 @@ import { melhorarIdeia } from "@/lib/ai/melhorar-ideia";
 import { TEXT_PROMPT_BUILDER_MODEL } from "@/lib/ai/models";
 import { MAX_LAMINAS, MIN_LAMINAS } from "@/lib/agencia/carrossel";
 import { custoDaFalha, custoTextoUSD, registrarGeracao } from "@/lib/agencia/custo";
+import { doNossoStorage, imagensEnviadas } from "@/lib/agencia/imagens-pedido";
 import { leituraEmDia } from "@/lib/agencia/leitura-referencias";
 import {
   DEFINICAO_OBJETIVO,
@@ -16,7 +17,7 @@ import {
 } from "@/lib/agencia/objetivos";
 import { rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
-import type { BrandKit, Cliente, Referencia } from "@/lib/agencia/types";
+import type { BrandKit, Cliente, ImagemDoPedido, Referencia } from "@/lib/agencia/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -49,7 +50,9 @@ export async function POST(request: NextRequest) {
   let clienteId = "";
   let ideia = "";
   let anterior: string | undefined;
+  // Tela antiga: uma imagem só, sem papel.
   let imagemUrl: string | undefined;
+  let imagensBrutas: unknown;
   let audio: File | null = null;
   let objetivo: ObjetivoArte = "livre";
   let camposBrutos: unknown = {};
@@ -63,6 +66,7 @@ export async function POST(request: NextRequest) {
       clienteId = String(form.get("clienteId") ?? "");
       ideia = String(form.get("ideia") ?? "");
       imagemUrl = (form.get("imagemUrl") as string) || undefined;
+      imagensBrutas = JSON.parse(String(form.get("imagens") ?? "[]"));
       objetivo = objetivoValido(form.get("objetivo"));
       camposBrutos = JSON.parse(String(form.get("campos") ?? "{}"));
       arteDeEvento = form.get("arteDeEvento") === "true";
@@ -76,6 +80,7 @@ export async function POST(request: NextRequest) {
       ideia = String(body.ideia ?? "");
       anterior = (body.anterior as string) || undefined;
       imagemUrl = (body.imagemUrl as string) || undefined;
+      imagensBrutas = body.imagens;
       objetivo = objetivoValido(body.objetivo);
       camposBrutos = body.campos ?? {};
       arteDeEvento = body.arteDeEvento === true;
@@ -87,6 +92,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (!clienteId) return NextResponse.json({ error: "Informe o cliente." }, { status: 400 });
+
+  // Só imagem do nosso storage: a rota baixa o endereço que vier.
+  let imagens: ImagemDoPedido[] | null = imagensEnviadas(imagensBrutas);
+  if (imagens && imagens.length === 0 && imagemUrl) {
+    imagens = doNossoStorage(imagemUrl) ? [{ url: imagemUrl, usar: [] }] : null;
+  }
+  if (!imagens) return NextResponse.json({ error: "Uma das imagens enviadas não serve. Envie de novo." }, { status: 400 });
   if (laminas !== undefined && (!Number.isInteger(laminas) || laminas < MIN_LAMINAS || laminas > MAX_LAMINAS)) {
     return NextResponse.json(
       { error: `O carrossel precisa ter de ${MIN_LAMINAS} a ${MAX_LAMINAS} lâminas.` },
@@ -117,6 +129,13 @@ export async function POST(request: NextRequest) {
   ]);
   const brandKit = (brandKitRaw as BrandKit) ?? null;
 
+  // Antes do áudio: se uma imagem não abrir, o operador reenvia sem pagar outra transcrição.
+  const vistas = await Promise.all(imagens.map((i) => imagemParaLeitura(i.url)));
+  if (vistas.some((v) => !v)) {
+    return NextResponse.json({ error: "Não consegui abrir uma das imagens enviadas. Envie de novo." }, { status: 400 });
+  }
+  const imagensDoPedido = imagens.map((img, i) => ({ imagem: vistas[i] as string, usar: img.usar }));
+
   if (audio) {
     try {
       // Soma ao que já estava digitado: o operador pode ter começado escrevendo.
@@ -131,10 +150,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Normalmente já está pronta: a tela de criação dispara a leitura ao abrir.
-  const [referencias, imagemDoPedido] = await Promise.all([
-    leituraEmDia(cliente, brandKit, (referenciasRaw ?? []) as Referencia[]),
-    imagemUrl ? imagemParaLeitura(imagemUrl) : null,
-  ]);
+  const referencias = await leituraEmDia(cliente, brandKit, (referenciasRaw ?? []) as Referencia[]);
 
   // O objetivo e os campos vão junto da ideia: a sugestão parte deles e a conferência
   // de fidelidade conhece os preços e as datas que vieram por ali. Para a tela volta
@@ -155,7 +171,7 @@ export async function POST(request: NextRequest) {
       identidade: identidadeParaInstrucao(cliente, brandKit, { evento: arteDeEvento }),
       contatos: contatosParaInstrucao(brandKit),
       referencias,
-      imagemDoPedido: imagemDoPedido ?? undefined,
+      imagensDoPedido,
       anterior,
       arteDeEvento,
       laminas,
@@ -179,7 +195,8 @@ export async function POST(request: NextRequest) {
       tipo: "texto",
       etapa: "briefing",
       modelo: TEXT_PROMPT_BUILDER_MODEL,
-      custoUsd: custoDaFalha(e, custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 1800, 250)),
+      // Cada imagem em detalhe alto soma perto de 800 tokens de entrada.
+      custoUsd: custoDaFalha(e, custoTextoUSD(TEXT_PROMPT_BUILDER_MODEL, 1800 + 800 * imagens.length, 250)),
       usageRaw: { estimado: true, ...(rascunho ? { rascunho } : {}) },
       duracaoMs: Date.now() - inicio,
       sucesso: false,

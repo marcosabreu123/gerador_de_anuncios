@@ -1,6 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { enfileirar } from "@/lib/agencia/fila";
+import { doNossoStorage } from "@/lib/agencia/imagens-pedido";
 import { MAX_IMAGENS_AJUSTE, type BriefingPecaManual } from "@/lib/agencia/types";
 import { formatoPedidoExplicitamente } from "@/lib/image-dimensions";
 
@@ -14,15 +15,6 @@ interface Body {
   instrucao?: string;
   // Imagens anexadas ao ajuste, já enviadas ao Storage pelo navegador.
   imagens?: unknown;
-}
-
-// O worker baixa estas imagens do servidor: só valem as do nosso Storage, para a
-// rota não virar porta para buscar endereço qualquer.
-function doNossoStorage(url: string): boolean {
-  // Sem barra no fim: é assim que o supabase-js monta o endereço público.
-  const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
-  const bucket = process.env.NEXT_PUBLIC_SUPABASE_BUCKET ?? "produtos";
-  return Boolean(base) && url.startsWith(`${base}/storage/v1/object/public/${bucket}/`) && !url.includes("..");
 }
 
 // Regera uma peça, opcionalmente com um ajuste pedido pelo operador.
