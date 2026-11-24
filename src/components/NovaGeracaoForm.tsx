@@ -162,6 +162,7 @@ export default function NovaGeracaoForm({
   const [arteDeEvento, setArteDeEvento] = useState(repetir?.arteDeEvento ?? false);
   const [gravando, setGravando] = useState(false);
   const [transcrevendo, setTranscrevendo] = useState(false);
+  const [erroAudio, setErroAudio] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [podeForcar, setPodeForcar] = useState(false);
@@ -186,12 +187,10 @@ export default function NovaGeracaoForm({
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const destinoAudioRef = useRef<"gerar" | "melhorar">("gerar");
-  // O fim da gravação acontece fora do render em que ela começou. Sem a versão
-  // mais recente do envio, um formato trocado durante a gravação se perderia.
-  // O efeito que guarda as duas fica logo depois delas, antes do retorno antecipado.
-  const enviarRef = useRef<typeof enviar>(null);
-  const melhorarRef = useRef<typeof melhorar>(null);
+  // A transcrição volta segundos depois do fim da gravação e entra no texto que
+  // estiver na caixa nessa hora. O efeito que guarda a função fica logo depois
+  // dela, antes do retorno antecipado.
+  const anexarTranscricaoRef = useRef<(texto: string) => void>(null);
 
   // Em tela baixa a sugestão nasce abaixo da dobra, com o aprovar fora de vista.
   // A margem de rolagem no card desconta o menu fixo do celular.
@@ -205,8 +204,29 @@ export default function NovaGeracaoForm({
     if (outroDia) abrirCalendario(diaRef.current);
   }, [outroDia]);
 
+  // O áudio só vira texto na caixa. Gerar ou melhorar fica com o operador, depois
+  // de conferir o que foi entendido.
+  async function transcrever(audio: Blob) {
+    setTranscrevendo(true);
+    setErroAudio(null);
+    try {
+      const form = new FormData();
+      form.append("clienteId", clienteId);
+      form.append("audio", audio, "pedido.webm");
+      form.append("rascunho", rascunho);
+      const res = await fetch("/api/geracoes/transcrever", { method: "POST", body: form });
+      const json = await lerRespostaJSON<{ error?: string; texto?: string }>(res);
+      if (!res.ok || !json.texto) throw new Error(json.error ?? "Não consegui ouvir o áudio. Tente de novo.");
+      anexarTranscricaoRef.current?.(json.texto);
+    } catch (e) {
+      setErroAudio(e instanceof Error ? e.message : "Não consegui ouvir o áudio. Tente de novo.");
+    } finally {
+      setTranscrevendo(false);
+    }
+  }
+
   async function iniciarGravacao() {
-    setErro(null);
+    setErroAudio(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -214,29 +234,31 @@ export default function NovaGeracaoForm({
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
+      // Também roda quando o navegador encerra a gravação sozinho, como ao perder
+      // o microfone: o que já foi gravado vira texto do mesmo jeito.
       recorder.onstop = () => {
         // Libera o microfone na hora — senão o indicador do navegador fica
         // aceso depois que o áudio já foi enviado.
         stream.getTracks().forEach((t) => t.stop());
-        const audio = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        if (destinoAudioRef.current === "melhorar") void melhorarRef.current?.(audio);
-        else void enviarRef.current?.(audio);
+        recorderRef.current = null;
+        setGravando(false);
+        void transcrever(new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" }));
       };
       recorder.start();
       recorderRef.current = recorder;
       setGravando(true);
     } catch {
-      setErro("Não consegui acessar o microfone. Você pode digitar o pedido abaixo.");
+      setErroAudio("Não consegui acessar o microfone. Você pode digitar o pedido na caixa.");
     }
   }
 
-  function pararGravacao(destino: "gerar" | "melhorar") {
-    destinoAudioRef.current = destino;
-    recorderRef.current?.stop();
-    recorderRef.current = null;
+  function pararGravacao() {
+    const recorder = recorderRef.current;
     setGravando(false);
-    if (destino === "gerar") setTranscrevendo(true);
-    else setMelhorando(true);
+    if (!recorder || recorder.state === "inactive") return;
+    // O aviso aparece no clique: o onstop, que manda o áudio, chega logo depois.
+    setTranscrevendo(true);
+    recorder.stop();
   }
 
   // Só os campos do objetivo escolhido, e só os preenchidos.
@@ -286,56 +308,49 @@ export default function NovaGeracaoForm({
   function escreverPedido(texto: string) {
     setPrompt(texto);
     descartarSugestao();
+    setErroAudio(null);
     // Roteiro escrito à mão: a quantidade de lâminas acompanha o texto.
     const n = carrossel ? laminasValidas(texto) : 0;
     if (n) setLaminas(n);
   }
 
-  async function melhorar(audio?: Blob) {
+  // Com texto na caixa, a fala entra depois dele, num parágrafo novo.
+  function anexarTranscricao(texto: string) {
+    const atual = prompt.trimEnd();
+    escreverPedido(atual ? `${atual}\n\n${texto}` : texto);
+  }
+
+  useEffect(() => {
+    anexarTranscricaoRef.current = anexarTranscricao;
+  });
+
+  async function melhorar() {
     setMelhorando(true);
     setErroMelhoria(null);
     try {
-      let res: Response;
-      if (audio) {
-        const form = new FormData();
-        form.append("clienteId", clienteId);
-        form.append("ideia", prompt);
-        form.append("audio", audio, "pedido.webm");
-        form.append("objetivo", objetivo);
-        form.append("campos", JSON.stringify(camposPreenchidos));
-        form.append("rascunho", rascunho);
-        if (arteBaseUrl) form.append("imagemUrl", arteBaseUrl);
-        if (arteDeEvento) form.append("arteDeEvento", "true");
-        if (carrossel) form.append("laminas", String(laminas));
-        res = await fetch("/api/geracoes/melhorar-ideia", { method: "POST", body: form });
-      } else {
-        res = await fetch("/api/geracoes/melhorar-ideia", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            clienteId,
-            ideia: prompt,
-            objetivo,
-            campos: camposPreenchidos,
-            anterior: sugestao?.briefing,
-            rascunho,
-            ...(arteBaseUrl ? { imagemUrl: arteBaseUrl } : {}),
-            ...(arteDeEvento ? { arteDeEvento: true } : {}),
-            ...(carrossel ? { laminas } : {}),
-          }),
-        });
-      }
+      const res = await fetch("/api/geracoes/melhorar-ideia", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clienteId,
+          ideia: prompt,
+          objetivo,
+          campos: camposPreenchidos,
+          anterior: sugestao?.briefing,
+          rascunho,
+          ...(arteBaseUrl ? { imagemUrl: arteBaseUrl } : {}),
+          ...(arteDeEvento ? { arteDeEvento: true } : {}),
+          ...(carrossel ? { laminas } : {}),
+        }),
+      });
 
       const json = await lerRespostaJSON<{
         error?: string;
-        ideia?: string;
         briefing?: string | null;
         faltou?: string[];
         avisos?: string[];
       }>(res);
 
-      // O áudio já virou texto: fica na caixa mesmo se a melhoria falhar.
-      if (json.ideia) setPrompt(json.ideia);
       if (!res.ok) throw new Error(json.error ?? "Não consegui melhorar agora.");
 
       setSugestao({ briefing: json.briefing ?? null, faltou: json.faltou ?? [], avisos: json.avisos ?? [] });
@@ -381,70 +396,42 @@ export default function NovaGeracaoForm({
     setCamposDoRoteiro(null);
   }
 
-  async function enviar(audio?: Blob, forcarSemSaldo = false) {
+  async function enviar(forcarSemSaldo = false) {
     setEnviando(true);
     setErro(null);
     try {
-      let res: Response;
-      if (audio) {
-        const form = new FormData();
-        form.append("clienteId", clienteId);
-        form.append("audio", audio, "pedido.webm");
-        form.append("quantidade", String(quantidade));
-        form.append("formato", formato);
-        form.append("estilo", estilo);
-        form.append("intensidade", intensidade);
-        form.append("tipoImagem", tipoImagem);
-        form.append("objetivo", objetivo);
-        form.append("campos", JSON.stringify(camposPreenchidos));
-        form.append("rascunho", rascunho);
-        if (forcarSemSaldo) form.append("forcarSemSaldo", "true");
-        if (arteDeEvento) form.append("arteDeEvento", "true");
-        if (produtoRefId) form.append("produtoRefId", produtoRefId);
-        if (prazo) form.append("prazo", prazo);
-        if (carrossel) form.append("carrossel", "true");
-        if (arteBaseUrl) {
-          form.append("arteBaseUrl", arteBaseUrl);
-          form.append("modoTransformacao", modoTransformacao);
-        }
-        res = await fetch("/api/geracoes/criar", { method: "POST", body: form });
-      } else {
-        res = await fetch("/api/geracoes/criar", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            clienteId,
-            prompt,
-            // No carrossel quem manda é o roteiro: a rota conta as lâminas dele.
-            quantidade: carrossel ? laminas : quantidade,
-            formato,
-            estilo,
-            intensidade,
-            tipoImagem,
-            objetivo,
-            campos: camposPreenchidos,
-            forcarSemSaldo,
-            rascunho,
-            ...(arteDeEvento ? { arteDeEvento: true } : {}),
-            ...(produtoRefId ? { produtoRefId } : {}),
-            ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
-            ...(prazo ? { prazo } : {}),
-            ...(carrossel ? { carrossel: true } : {}),
-          }),
-        });
-      }
+      const res = await fetch("/api/geracoes/criar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clienteId,
+          prompt,
+          // No carrossel quem manda é o roteiro: a rota conta as lâminas dele.
+          quantidade: carrossel ? laminas : quantidade,
+          formato,
+          estilo,
+          intensidade,
+          tipoImagem,
+          objetivo,
+          campos: camposPreenchidos,
+          forcarSemSaldo,
+          rascunho,
+          ...(arteDeEvento ? { arteDeEvento: true } : {}),
+          ...(produtoRefId ? { produtoRefId } : {}),
+          ...(arteBaseUrl ? { arteBaseUrl, modoTransformacao } : {}),
+          ...(prazo ? { prazo } : {}),
+          ...(carrossel ? { carrossel: true } : {}),
+        }),
+      });
 
       const json = await lerRespostaJSON<{
         error?: string;
         pedidoId?: string;
         saldoInsuficiente?: boolean;
         podeForcar?: boolean;
-        transcricao?: string;
       }>(res);
 
       if (!res.ok || !json.pedidoId) {
-        // O áudio já virou texto: volta para a caixa em vez de se perder.
-        if (json.transcricao) setPrompt(json.transcricao);
         if (json.saldoInsuficiente) {
           setPodeForcar(Boolean(json.podeForcar));
           setErro(json.error ?? "O cliente está sem crédito.");
@@ -458,21 +445,15 @@ export default function NovaGeracaoForm({
       setErro(e instanceof Error ? e.message : "Erro ao iniciar a geração.");
     } finally {
       setEnviando(false);
-      setTranscrevendo(false);
     }
   }
 
-  useEffect(() => {
-    enviarRef.current = enviar;
-    melhorarRef.current = melhorar;
-  });
-
-  if (transcrevendo || (enviando && !erro)) {
+  if (enviando && !erro) {
     return (
       <div className="card flex items-center justify-center px-6 py-24 text-sm">
         <GerandoMensagem
           mensagens={[
-            "Ouvindo seu pedido…",
+            "Lendo seu pedido…",
             "Lendo o perfil do cliente…",
             "Montando a direção de arte…",
             "Enviando para a fila…",
@@ -566,7 +547,7 @@ export default function NovaGeracaoForm({
                         rows={3}
                         className="input resize-y min-h-[84px]"
                         placeholder={c.exemplo}
-                        disabled={gravando || melhorando}
+                        disabled={gravando || transcrevendo || melhorando}
                       />
                     ) : (
                       <input
@@ -575,7 +556,7 @@ export default function NovaGeracaoForm({
                         maxLength={MAX_CARACTERES_CAMPO}
                         className="input"
                         placeholder={c.exemplo}
-                        disabled={gravando || melhorando}
+                        disabled={gravando || transcrevendo || melhorando}
                       />
                     )}
                   </label>
@@ -600,7 +581,7 @@ export default function NovaGeracaoForm({
                     ? "Ex: clima da arte, público, o que destacar. A IA cria o resto."
                     : "Ex: promoção de hambúrguer artesanal no combo com fritas e refri por R$39,90, hoje só até as 22h"
               }
-              disabled={gravando || melhorando}
+              disabled={gravando || transcrevendo || melhorando}
             />
           </label>
 
@@ -626,26 +607,10 @@ export default function NovaGeracaoForm({
           <div className="flex flex-wrap items-center gap-2">
             {gravando ? (
               <>
-                {/* O carrossel não sai do áudio direto: o roteiro vem antes. */}
-                {carrossel ? (
-                  <button type="button" onClick={() => pararGravacao("melhorar")} className="btn btn-accent">
-                    <Square size={14} aria-hidden="true" />
-                    Parar e montar o roteiro
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" onClick={() => pararGravacao("gerar")} className="btn btn-accent">
-                      <Square size={14} aria-hidden="true" />
-                      Parar e usar o áudio
-                    </button>
-                    {!trabalhaSobreArte && (
-                      <button type="button" onClick={() => pararGravacao("melhorar")} className="btn btn-outline">
-                        <WandSparkles size={16} aria-hidden="true" />
-                        Parar e melhorar a ideia
-                      </button>
-                    )}
-                  </>
-                )}
+                <button type="button" onClick={pararGravacao} className="btn btn-accent">
+                  <Square size={14} aria-hidden="true" />
+                  Parar e transcrever
+                </button>
                 <span className="text-sm text-[var(--muted)]">Gravando…</span>
               </>
             ) : (
@@ -653,17 +618,21 @@ export default function NovaGeracaoForm({
                 <button
                   type="button"
                   onClick={iniciarGravacao}
-                  disabled={bloqueadoSemSaldo || melhorando}
+                  disabled={bloqueadoSemSaldo || melhorando || transcrevendo}
                   className="btn btn-outline"
                 >
-                  <Mic size={16} aria-hidden="true" />
-                  Gravar áudio
+                  {transcrevendo ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <Mic size={16} aria-hidden="true" />
+                  )}
+                  {transcrevendo ? "Transcrevendo…" : "Gravar áudio"}
                 </button>
                 {!trabalhaSobreArte && (
                   <button
                     type="button"
                     onClick={() => melhorar()}
-                    disabled={!temPedido || melhorando || bloqueadoSemSaldo}
+                    disabled={!temPedido || melhorando || transcrevendo || bloqueadoSemSaldo}
                     className={`btn btn-outline ${
                       ideiaCurta || (precisaRoteiro && temPedido) ? "border-[var(--accent)] text-[var(--accent)]" : ""
                     }`}
@@ -684,12 +653,14 @@ export default function NovaGeracaoForm({
                         : "Melhorar minha ideia"}
                   </button>
                 )}
-                {ideiaCurta && !melhorando && (
+                {ideiaCurta && !melhorando && !transcrevendo && (
                   <span className="text-[13px] text-[var(--muted)]">Ideia curta: a IA pode montar um briefing melhor.</span>
                 )}
               </>
             )}
           </div>
+
+          {erroAudio && <p className="text-sm text-[var(--danger)]">{erroAudio}</p>}
 
           {datas.length > 0 && !gravando && !trabalhaSobreArte && (
             <div className="flex flex-wrap items-center gap-2">
@@ -699,7 +670,7 @@ export default function NovaGeracaoForm({
                   key={d.nome}
                   type="button"
                   onClick={() => usarData(d)}
-                  disabled={melhorando}
+                  disabled={melhorando || transcrevendo}
                   title={d.doRamo ? "Data do ramo deste cliente" : "Data do comércio"}
                   className="chip"
                 >
@@ -1069,6 +1040,7 @@ export default function NovaGeracaoForm({
               (!temPedido && !trabalhaSobreArte) ||
               enviando ||
               gravando ||
+              transcrevendo ||
               melhorando ||
               aprovacaoPendente ||
               bloqueadoSemSaldo ||
@@ -1102,8 +1074,8 @@ export default function NovaGeracaoForm({
           {podeForcar && ehSocio && (
             <button
               type="button"
-              onClick={() => enviar(undefined, true)}
-              disabled={enviando || melhorando || aprovacaoPendente || precisaRoteiro}
+              onClick={() => enviar(true)}
+              disabled={enviando || gravando || transcrevendo || melhorando || aprovacaoPendente || precisaRoteiro}
               className="btn btn-outline btn-block"
             >
               Gerar mesmo sem crédito
