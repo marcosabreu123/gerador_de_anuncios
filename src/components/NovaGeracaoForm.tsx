@@ -81,6 +81,11 @@ const FORMATOS: { valor: Formato; label: string; ajuda: string; proporcao: strin
 const MODOS_DA_IMAGEM: { valor: ModoImagemEnviada; label: string; ajuda: string }[] = [
   { valor: "referencia", label: "Usar no pedido", ajuda: "" },
   {
+    valor: "ajustar_arte",
+    label: "Ajustar esta arte",
+    ajuda: "Mantém a arte e muda só o que você escrever, como trocar a logo, um preço ou um texto.",
+  },
+  {
     valor: "melhoria_recompositiva",
     label: "Melhorar esta arte",
     ajuda: "Mesma campanha, composição melhor. O que você escrever vale mais que a arte.",
@@ -91,6 +96,18 @@ const MODOS_DA_IMAGEM: { valor: ModoImagemEnviada; label: string; ajuda: string 
     ajuda: "Mesmas informações, layout novo. O que você escrever vale mais que a arte.",
   },
 ];
+
+// Pedido de manter a arte enviada, que no "Usar no pedido" viraria uma arte nova: a
+// tela sugere o "Ajustar esta arte".
+const PEDE_A_MESMA_ARTE =
+  /n[aã]o (?:alter|mud|mex)|mesma arte|igualzinh|s[oó] (?:troc|mud|alter|aument|corrij|tir)|(?:aument|melhor)\w* a (?:resolu|qualidade|nitidez)|mais n[ií]tid|alta resolu/i;
+
+// Pedido de manter os produtos da arte como estão. Melhorar e Criar nova arte desenham
+// os produtos de novo, numa composição nova: em 27/11/2026, "mantenha a originalidade
+// dos copos" voltou com copos redesenhados. Só o ajuste da arte preserva o que já está
+// nela, então a tela sugere o "Ajustar esta arte".
+const PEDE_O_PRODUTO_ORIGINAL =
+  /originalidade|(?:mesm|origin|verdadeir|reai)\w* (?:\p{L}+ )?(?:copos?|produtos?|potes?|pratos?|lanches?|itens|embalage\w*)|(?:copos?|produtos?|potes?|pratos?|lanches?|itens|embalage\w*) (?:\p{L}+ )?(?:originais|original|reais|verdadeiros?|iguais|como est[aã]o)|fi(?:el|[eé]is) (?:a|ao|aos|à|às) |sem (?:mudar|alterar|mexer|redesenhar) (?:\p{L}+ )?(?:copos?|produtos?|potes?|pratos?|lanches?|itens)/iu;
 
 // O gerador copia o layout de toda imagem que recebe inteira. Por isso cada imagem vai
 // só no papel marcado, e só o Layout manda a imagem inteira (ver ler-imagens-pedido.ts).
@@ -207,6 +224,13 @@ export default function NovaGeracaoForm({
   // pedido, as imagens só ajudam.
   const mostraModos = imagens.length === 1 && !carrossel;
   const trabalhaSobreArte = mostraModos && modoTransformacao !== "referencia";
+  // Ajustar sai numa imagem só, no formato da arte enviada (ver gerar-peca.ts).
+  const ajustandoArte = trabalhaSobreArte && modoTransformacao === "ajustar_arte";
+  const sugereAjustar =
+    mostraModos &&
+    (modoTransformacao === "referencia"
+      ? PEDE_A_MESMA_ARTE.test(prompt)
+      : modoTransformacao !== "ajustar_arte" && (PEDE_A_MESMA_ARTE.test(prompt) || PEDE_O_PRODUTO_ORIGINAL.test(prompt)));
   const produtosDasImagens = !trabalhaSobreArte && imagens.some((i) => i.usar.includes("produtos"));
   const [sugestao, setSugestao] = useState<SugestaoDeBriefing | null>(null);
   const [melhorando, setMelhorando] = useState(false);
@@ -544,7 +568,7 @@ export default function NovaGeracaoForm({
           clienteId,
           prompt,
           // No carrossel quem manda é o roteiro: a rota conta as lâminas dele.
-          quantidade: carrossel ? laminas : quantidade,
+          quantidade: carrossel ? laminas : ajustandoArte ? 1 : quantidade,
           formato,
           estilo,
           intensidade,
@@ -643,7 +667,7 @@ export default function NovaGeracaoForm({
   const faltaCreditoParaTodas = carrossel && !emTeste && saldoDisponivel > 0 && saldoDisponivel < laminas;
   const hoje = hojeSP();
   const amanha = somarDias(hoje, 1);
-  const pecasNaPrevia = carrossel ? laminas : quantidade;
+  const pecasNaPrevia = carrossel ? laminas : ajustandoArte ? 1 : quantidade;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
@@ -717,7 +741,9 @@ export default function NovaGeracaoForm({
               placeholder={
                 carrossel
                   ? "Ex: 4 cuidados com o carro antes de viajar nas férias, fechando com a revisão de R$ 149,90. A IA divide em lâminas."
-                  : camposDoObjetivo.length > 0
+                  : ajustandoArte
+                    ? "Ex: troque o preço para R$ 19,90 e ponha a logo nova. O resto da arte fica como está."
+                    : camposDoObjetivo.length > 0
                     ? "Ex: clima da arte, público, o que destacar. A IA cria o resto."
                     : "Ex: promoção de hambúrguer artesanal no combo com fritas e refri por R$39,90, hoje só até as 22h"
               }
@@ -736,6 +762,23 @@ export default function NovaGeracaoForm({
                     : laminasNoTexto > 0
                       ? `O roteiro tem ${laminasNoTexto} lâminas e você escolheu ${laminas}. Monte de novo ou escolha ${laminasNoTexto}.`
                       : "Escreva a ideia e monte o roteiro: a IA divide os textos entre as lâminas, e você confere antes de gerar."}
+            </p>
+          )}
+          {sugereAjustar && (
+            <p className="text-[13px] text-[var(--muted)]">
+              {modoTransformacao === "referencia"
+                ? "Para manter a arte enviada e mudar só o que você pediu, use "
+                : "Para manter os produtos exatamente como estão na arte, use "}
+              <button
+                type="button"
+                onClick={() => setModoTransformacao("ajustar_arte")}
+                className="underline font-medium text-[var(--foreground)]"
+              >
+                Ajustar esta arte
+              </button>
+              {modoTransformacao === "referencia"
+                ? ". No Usar no pedido sai uma arte nova."
+                : ". Aqui a IA desenha os produtos de novo, numa composição nova."}
             </p>
           )}
           {roteiroNaArteUnica && (
@@ -1143,7 +1186,7 @@ export default function NovaGeracaoForm({
               </Opcao>
             ))}
           </Grupo>
-        ) : (
+        ) : ajustandoArte ? null : (
           <Grupo titulo="Quantas imagens">
             {QUANTIDADES.map((q) => (
               <Opcao key={q} ativo={quantidade === q} onClick={() => setQuantidade(q)}>
@@ -1154,11 +1197,17 @@ export default function NovaGeracaoForm({
         )}
 
         <Grupo titulo="Formato">
-          {FORMATOS.map((f) => (
-            <Opcao key={f.valor} ativo={formato === f.valor} onClick={() => setFormato(f.valor)}>
-              {f.label} <span className="opacity-60">{f.ajuda}</span>
-            </Opcao>
-          ))}
+          {ajustandoArte ? (
+            <span className="text-[13px] text-[var(--muted)]">
+              Sai no formato da arte enviada. Para outro, escreva no pedido, como “passa para story”.
+            </span>
+          ) : (
+            FORMATOS.map((f) => (
+              <Opcao key={f.valor} ativo={formato === f.valor} onClick={() => setFormato(f.valor)}>
+                {f.label} <span className="opacity-60">{f.ajuda}</span>
+              </Opcao>
+            ))
+          )}
         </Grupo>
 
         <div className="flex flex-col gap-2">
@@ -1264,7 +1313,7 @@ export default function NovaGeracaoForm({
             type="button"
             onClick={() => (precisaRoteiro ? melhorar() : enviar())}
             disabled={
-              (!temPedido && !trabalhaSobreArte) ||
+              (!temPedido && (!trabalhaSobreArte || ajustandoArte)) ||
               enviando ||
               gravando ||
               transcrevendo ||
@@ -1294,7 +1343,9 @@ export default function NovaGeracaoForm({
                   : `Montar roteiro de ${laminas} lâminas`
                 : carrossel
                   ? `Gerar carrossel de ${laminas} lâminas`
-                  : `Gerar ${quantidade > 1 ? `${quantidade} imagens` : "imagem"}`}
+                  : ajustandoArte
+                    ? "Ajustar a arte"
+                    : `Gerar ${quantidade > 1 ? `${quantidade} imagens` : "imagem"}`}
           </button>
 
           {/* Produzir sem saldo é decisão comercial: fica só com o sócio. */}

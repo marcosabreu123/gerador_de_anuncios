@@ -99,7 +99,7 @@ Varie o layout entre peças. Título no topo, produto no meio e contato no rodap
 O produto nunca pode parecer recortado e colado. Ele divide a mesma luz, a mesma sombra e o mesmo plano focal da cena.`;
 
 // Vale para toda peça, de marca ou de evento.
-const TEXTO_INTEIRO = `Texto curto e inteiro. Palavra nunca quebra no meio, e nenhum objeto da cena cobre parte de uma letra: "HOJE" com o pé do E tapado vira "HOJF". Preço é elemento gráfico: trabalhe o tamanho relativo entre o símbolo da moeda, os inteiros e os centavos, sempre na mesma linha de base. Nunca peça centavos elevados ou sobrescritos: é o que faz o gerador de imagem duplicar a vírgula.`;
+const TEXTO_INTEIRO = `Texto curto e inteiro. Palavra nunca quebra no meio, e nenhum objeto da cena cobre parte de uma letra: "HOJE" com o pé do E tapado vira "HOJF". Preço é elemento gráfico: trabalhe o tamanho relativo entre o símbolo da moeda, os inteiros e os centavos, sempre na mesma linha de base. Todo preço sai com os centavos, como "R$ 14,00". Nunca peça centavos elevados ou sobrescritos: é o que faz o gerador de imagem duplicar a vírgula.`;
 
 const TIPOGRAFIA = `## Tipografia
 No máximo duas famílias. Hierarquia se faz com peso, tamanho e espaçamento, não com variedade de fontes.
@@ -597,7 +597,7 @@ function materiaisEmTexto(ctx: ContextoPeca): string {
   }
   for (const nome of ctx.logosParceiros ?? []) {
     linhas.push(
-      `A logo oficial de "${nome}" está anexada porque o pedido cita esse nome. Ela entra na peça além da logo da marca: inteira, legível, reproduzida fielmente e separada dela, sem as duas se fundirem. Dê a ela um lugar na composição, num tamanho que não dispute com a headline, e não crie bloco de texto só com esse nome, porque a logo já o mostra.`,
+      `A logo oficial de "${nome}" está anexada porque esta peça usa esse nome. Ela entra na peça além da logo da marca: inteira, legível, reproduzida fielmente e separada dela, sem as duas se fundirem. Dê a ela um lugar na composição, num tamanho que não dispute com a headline. Texto que chama para ela, como "Peça agora pelo", fica logo antes dela. Não crie bloco de texto só com esse nome, porque a logo já o mostra.`,
     );
   }
   return linhas.join("\n");

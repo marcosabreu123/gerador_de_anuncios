@@ -6,6 +6,7 @@ import NovaGeracaoForm from "@/components/NovaGeracaoForm";
 import { Avatar, CabecalhoPagina } from "@/components/ui";
 import { datasQueVemAi } from "@/lib/agencia/calendario";
 import { leituraEmDia } from "@/lib/agencia/leitura-referencias";
+import { nomesDoParceiro } from "@/lib/agencia/logo-parceiro";
 import { pedidoParaRepetir } from "@/lib/agencia/repetir-pedido";
 import { saldoDoCliente } from "@/lib/agencia/pacotes";
 import { TIPOS_REFERENCIA, type BrandKit, type Cliente, type Referencia } from "@/lib/agencia/types";
@@ -57,7 +58,11 @@ export default async function NovaGeracaoPage({
   // Logo de parceiro só vai quando o pedido cita o nome: a lista diz isso ao operador.
   const parceiros = referencias
     .filter((r) => r.tipo === "logo_parceiro" && r.descricao?.trim())
-    .map((r) => ({ tipo: `parceiro-${r.id}`, label: `Logo ${r.descricao!.trim()}, se o pedido citar`, tem: true }));
+    .map((r) => ({
+      tipo: `parceiro-${r.id}`,
+      label: `Logo ${nomesDoParceiro(r.descricao!).join(" ou ")}, se o pedido citar`,
+      tem: true,
+    }));
 
   const semIdentidade = !brandKit?.estilo_visual && !brandKit?.cores_primarias;
 

@@ -6,6 +6,7 @@ import { criarCompletionComRetry } from "./completions";
 import { dataAtual } from "./diretor-arte";
 import { leituraParaBriefing, type LeituraDasReferencias } from "./ler-referencias";
 import { TEXT_PROMPT_BUILDER_MODEL } from "./models";
+import { precosComCentavos } from "./precos";
 
 // "Melhorar minha ideia": o operador manda a ideia crua, recebe um briefing mais
 // forte e aprova na tela. É opcional de propósito: quem conhece o cliente é o
@@ -99,7 +100,7 @@ A ideia é livre, o fato não. A situação do leitor e o título são criação
 
 Preço, data e condição que apareçam nas referências eram de artes antigas e não valem para esta peça.
 
-Preço, quantidade, telefone, endereço, horário, data, nome de produto e nome de marca são copiados como vieram, sem arredondar nem completar: "duas pizzas" continua "duas pizzas". A única coisa que você acrescenta é o símbolo da moeda: "35" vira "R$ 35", nunca "R$ 35,00".
+Preço, quantidade, telefone, endereço, horário, data, nome de produto e nome de marca são copiados como vieram, sem arredondar nem completar: "duas pizzas" continua "duas pizzas". A única coisa que você acrescenta ao preço é o símbolo da moeda e os centavos: "35" vira "R$ 35,00", e "35,90" vira "R$ 35,90".
 
 Ano e data que o pedido não deu ficam de fora, inclusive em data comemorativa.
 
@@ -409,7 +410,7 @@ export function semTravessaoNovo(valor: string, fonte: string): string {
 // A tela avisa antes de o operador aprovar, porque número errado e promessa que a
 // loja não fez são os erros mais caros de uma arte de venda, e dá para conferir
 // sem depender do modelo. Número compara só os dígitos: "39,90" e "39.90" são o
-// mesmo preço, mas "35" e "35,00" não, porque a regra é copiar como veio.
+// mesmo preço, e "35" e "35,00" também, porque o preço ganha os centavos.
 //
 // Palavra de promessa só conta no que vai para a arte: o conceito explica a ideia em
 // prosa, e "evita dúvida de última hora" ali disparava o aviso de "última".
@@ -422,7 +423,7 @@ export function avisosDeFidelidade(
   naArte = briefing,
   comImagens = false,
 ): string[] {
-  const digitos = (n: string) => n.replace(/\D/g, "");
+  const digitos = (n: string) => n.replace(/[.,]00$/, "").replace(/\D/g, "");
   const fonte = `${ideia} ${cadastro}`;
   const conhecidos = new Set(numerosDe(fonte).map(digitos));
   const noBriefing = new Set(numerosDe(briefing).map(digitos));
@@ -517,7 +518,9 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
   const limpar = (lista: TextoDaArte[], comTitulos: unknown) =>
     lista.map(({ papel, texto }) => ({
       papel,
-      texto: semTravessaoNovo(ehTitulo(papel) && comTitulos ? tituloLimpo(texto, comTitulos, fonte) : texto, ctx.ideia),
+      texto: precosComCentavos(
+        semTravessaoNovo(ehTitulo(papel) && comTitulos ? tituloLimpo(texto, comTitulos, fonte) : texto, ctx.ideia),
+      ),
     }));
 
   let briefing: string | null;

@@ -15,18 +15,23 @@ import {
   promptNovoFormato,
   type ImagemParaDiretor,
 } from "@/lib/ai/diretor-arte";
-import { imagemDePe, lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
+import { dimensoesDaEntrada, imagemDePe, lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
 import { lerImagensDoPedido } from "@/lib/ai/ler-imagens-pedido";
 import { bytesParaLeitura, imagemParaLeitura, leituraParaDiretor } from "@/lib/ai/ler-referencias";
 import { gerarVariacoes, type EntradaImagem } from "@/lib/ai/openai-image";
+import { precosComCentavos } from "@/lib/ai/precos";
+import { QR_NO_PROMPT } from "@/lib/ai/qr-code";
 import { IMAGE_MODEL, TAMANHO_POR_FORMATO, qualidadeParaEtapa } from "@/lib/ai/models";
+import { formatoMaisProximo, formatoPedidoExplicitamente } from "@/lib/image-dimensions";
 import { dividirRoteiro, outrasLaminas } from "./carrossel";
 import { custoDaFalha, custoImagemPorUso, custoImagemUSD, custoTextoUSD, registrarGeracao } from "./custo";
 import { enfileirar } from "./fila";
 import { arteDoBriefing, fotosDoBriefing, imagensDoBriefing } from "./imagens-pedido";
-import { logosParceirosCitados, mesmoNome } from "./logo-parceiro";
+import { citaOParceiro, logosParceirosCitados, mesmoNome, nomePrincipal } from "./logo-parceiro";
 import { orientacaoDoObjetivo, textosObrigatoriosEmTexto } from "./objetivos";
+import { colarQrDaPeca, qrDaPeca, salvarQrDaPeca } from "./qr-da-peca";
 import {
+  MAX_IMAGENS_AJUSTE,
   operadorEscreveu,
   type BrandKit,
   type BriefingPecaManual,
@@ -80,7 +85,7 @@ async function baixarParceiros(
 ): Promise<{ entrada: EntradaImagem; nome: string }[]> {
   const baixadas = await Promise.all(
     refs.map(async (r) => {
-      const nome = (r.descricao ?? "").trim();
+      const nome = nomePrincipal(r.descricao ?? "");
       const entrada = await baixarComoEntrada(r.url, "logo_parceiro", rotuloDoParceiro(nome, ajustando));
       return entrada ? { entrada, nome } : null;
     }),
@@ -375,6 +380,45 @@ async function lerArteAntiga(
   return { leitura, recortes };
 }
 
+// Na nova versão os textos da arte antiga voltam para a peça, e as logos de parceiro
+// que ela mostrava voltam junto, mesmo que o operador não tenha escrito o nome: numa
+// arte de 27/11/2026, "Peça agora pelo" voltou sem a logo do aplicativo ao lado. A
+// logo cadastrada vale mais; sem cadastro, ela vai recortada da própria arte.
+async function parceirosDaArteAntiga(
+  arte: EntradaImagem,
+  leitura: LeituraDaArte,
+  referencias: Referencia[],
+  entradas: EntradaImagem[],
+  parceiros: string[],
+): Promise<void> {
+  const naArte = [...leitura.textos, ...leitura.logosParceiros.map((l) => l.nome)].join("\n");
+  const faltam = logosParceirosCitados(referencias, naArte).filter(
+    (r) => !parceiros.some((nome) => mesmoNome(nome, nomePrincipal(r.descricao ?? ""))),
+  );
+  for (const p of await baixarParceiros(faltam, false)) {
+    entradas.push(p.entrada);
+    parceiros.push(p.nome);
+  }
+
+  for (const logo of leitura.logosParceiros) {
+    if (parceiros.length >= 2) break;
+    if (!logo.recorte) continue;
+    const cadastrada = referencias.some(
+      (r) => r.tipo === "logo_parceiro" && Boolean(r.descricao) && citaOParceiro(logo.nome, r.descricao!),
+    );
+    if (cadastrada || parceiros.some((nome) => mesmoNome(nome, logo.nome))) continue;
+    const recorte = await recortarDaArte(
+      arte,
+      logo.recorte,
+      "logo_parceiro",
+      `a logo de "${logo.nome}", recortada da arte antiga do cliente — ela entra na arte inteira e legível, reproduzida exatamente como está, sem redesenhar, separada da logo da marca e sem se fundir a ela`,
+    );
+    if (!recorte) continue;
+    entradas.push(recorte);
+    parceiros.push(logo.nome);
+  }
+}
+
 async function subirImagem(clienteId: string, base64: string): Promise<string> {
   const supabase = createAdminClient();
   const nome = `${crypto.randomUUID()}.png`;
@@ -427,8 +471,8 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   const referencias = (referenciasRaw ?? []) as Referencia[];
   await supabase.from("pecas").update({ status: "gerando", erro: null }).eq("id", pecaId);
 
-  const manual = (peca.briefing ?? {}) as BriefingPecaManual;
-  const formato: Formato = manual.formatoNovo ?? manual.formato ?? "feed-4-5";
+  const manual = comAjusteDaArteEnviada((peca.briefing ?? {}) as BriefingPecaManual, referencias);
+  let formato: Formato = manual.formatoNovo ?? manual.formato ?? "feed-4-5";
 
   // A peça que já tinha arte está sendo refeita: ajuste, nova tentativa ou outra
   // versão. O custo vai para "refação", o que a agência gastou além da primeira arte.
@@ -447,11 +491,15 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   // pode ter nascido de uma arte-base, e nesse caso o que vale é a imagem que
   // ele está olhando agora, não a que originou a peça.
   const ajustando = Boolean(manual.ajusteSobreUrl && manual.instrucaoAjuste);
-  const mudandoFormato = ajustando && Boolean(manual.formatoNovo);
+  let mudandoFormato = ajustando && Boolean(manual.formatoNovo);
+  // A arte que veio com o pedido, e não uma que o app gerou: ela tem o tamanho que tiver.
+  const ajustandoArteEnviada = ajustando && manual.ajusteSobreUrl === manual.arteBaseUrl;
   const imagensPedido = ajustando ? [] : imagensDoBriefing(manual);
   const urlDeEntrada = ajustando ? manual.ajusteSobreUrl : arteDoBriefing(manual);
   const transformandoArte = Boolean(urlDeEntrada);
   const novaVersao = !ajustando && transformandoArte && manual.modoTransformacao === "nova_versao_criativa";
+  // O QR de verdade, se a peça tiver um, é procurado enquanto o prompt é escrito.
+  const qrPromessa = qrDaPeca(manual, referencias, ajustando);
 
   // Lâmina de carrossel criada do zero. Da segunda em diante ela leva a capa pronta,
   // que dá o visual: por isso a referência de estilo do cliente fica de fora, ela
@@ -495,28 +543,29 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   let arteAntiga: LeituraDaArte | undefined;
   let recortesDaArte: string[] = [];
   if (urlDeEntrada) {
-    const papel = mudandoFormato ? "arte_novo_formato" : ajustando ? "base" : "arte_melhorar";
-    const base = await baixarComoEntrada(urlDeEntrada, papel);
+    let base = await baixarComoEntrada(urlDeEntrada, "base");
     if (!base) throw new Error("Não consegui ler a arte usada como base.");
+    // A arte enviada para ajustar sai no formato dela, como faz o ajuste de uma peça
+    // pronta. Outro formato só quando o pedido escreve qual.
+    if (ajustandoArteEnviada) {
+      base = await imagemDePe(base);
+      const dimensoes = await dimensoesDaEntrada(base);
+      const daArte = dimensoes ? formatoMaisProximo(dimensoes) : null;
+      if (daArte && (!manual.formatoNovo || manual.formatoNovo === daArte)) {
+        formato = daArte;
+        mudandoFormato = false;
+      }
+    }
+    base = { ...base, tipo: mudandoFormato ? "arte_novo_formato" : ajustando ? "base" : "arte_melhorar" };
     if (novaVersao) {
-      const lida = await lerArteAntiga(await imagemDePe(base), entradas, ids, etapa);
+      const arte = await imagemDePe(base);
+      const lida = await lerArteAntiga(arte, entradas, ids, etapa);
       arteAntiga = lida.leitura;
       recortesDaArte = lida.recortes;
+      await parceirosDaArteAntiga(arte, arteAntiga, referencias, entradas, parceiros);
     } else {
       // A arte-base vai na frente: é a referência principal da geração.
       entradas.unshift(base);
-    }
-  }
-
-  // Na nova versão os textos da arte antiga voltam para a peça. Se eles citam o
-  // parceiro, a logo dele volta junto, mesmo que o operador não tenha escrito o nome.
-  if (arteAntiga) {
-    const faltam = logosParceirosCitados(referencias, arteAntiga.textos.join("\n")).filter(
-      (r) => !parceiros.some((nome) => mesmoNome(nome, r.descricao ?? "")),
-    );
-    for (const p of await baixarParceiros(faltam, false)) {
-      entradas.push(p.entrada);
-      parceiros.push(p.nome);
     }
   }
 
@@ -602,6 +651,11 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   }
 
   // 2) Imagem
+  // Preço sem centavos sai com eles, venha do pedido, da arte lida ou do modelo de
+  // texto (ver precos.ts). Com o QR original em mãos, o desenho do gerador precisa
+  // sair limpo para ser achado e coberto (ver qr-code.ts).
+  const qr = await qrPromessa;
+  const promptDaImagem = [precosComCentavos(prompts[0]), qr.original ? QR_NO_PROMPT : ""].filter(Boolean).join("\n\n");
   // Só o ajuste copia a tipografia que já está na arte. Melhorar, recriar ou mudar de
   // formato desenha layout e texto de novo: é criação, não edição. Ver models.ts.
   const qualidade = qualidadeParaEtapa(ajustando && !mudandoFormato ? "edicao" : "final");
@@ -609,7 +663,7 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   let imagens;
   try {
     imagens = await gerarVariacoes({
-      prompts: [prompts[0]],
+      prompts: [promptDaImagem],
       imagens: entradas,
       tamanho: TAMANHO_POR_FORMATO[formato],
       qualidade,
@@ -648,8 +702,11 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     clienteId: peca.cliente_id,
   });
 
+  // O QR que o gerador desenhou não abre: o original vai por cima (ver qr-code.ts).
+  const comQr = await colarQrDaPeca(imagens[0].base64, qr);
   // Gerar não gasta crédito: ele sai quando a arte é aprovada (ver aprovarPeca).
-  const imagemUrl = await subirImagem(peca.cliente_id, imagens[0].base64);
+  const imagemUrl = await subirImagem(peca.cliente_id, comQr.base64);
+  const qrSalvo = await salvarQrDaPeca(peca.cliente_id, qr);
 
   // Relê o briefing: o operador pode ter pedido outro ajuste enquanto esta arte saía.
   const { data: atual } = await supabase.from("pecas").select("briefing").eq("id", pecaId).maybeSingle();
@@ -666,6 +723,8 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     }),
   };
   delete briefingFinal.formatoNovo;
+  if (qr.tirado) delete briefingFinal.qrCode;
+  else if (qrSalvo) briefingFinal.qrCode = { url: qrSalvo };
 
   await supabase
     .from("pecas")
@@ -673,7 +732,8 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
       status: "gerada",
       imagem_url: imagemUrl,
       prompt_usado: imagens[0].promptUsado,
-      erro: null,
+      // Aviso de uma arte pronta, como o do QR que não pôde ser trocado.
+      erro: comQr.aviso,
       briefing: briefingFinal,
     })
     .eq("id", pecaId);
@@ -829,6 +889,26 @@ export async function religarLaminasParadas(): Promise<number> {
   }
 }
 
+// "Ajustar esta arte" é um ajuste sobre a arte enviada com o pedido: o que o operador
+// escreveu é a mudança, e as fotos de produto escolhidas vão como imagens do ajuste.
+// Depois da primeira arte a peça segue como qualquer outra, e o próximo ajuste parte
+// da imagem dela.
+function comAjusteDaArteEnviada(manual: BriefingPecaManual, referencias: Referencia[]): BriefingPecaManual {
+  if (manual.ajusteSobreUrl || manual.modoTransformacao !== "ajustar_arte" || !manual.arteBaseUrl) return manual;
+  const fotos = fotosDoBriefing(manual)
+    .map((id) => referencias.find((r) => r.id === id && r.tipo === "produto")?.url)
+    .filter((url): url is string => Boolean(url))
+    .slice(0, MAX_IMAGENS_AJUSTE);
+  const formatoNovo = formatoPedidoExplicitamente(manual.prompt);
+  return {
+    ...manual,
+    ajusteSobreUrl: manual.arteBaseUrl,
+    instrucaoAjuste: manual.prompt,
+    ...(fotos.length > 0 ? { imagensAjuste: fotos } : {}),
+    ...(formatoNovo ? { formatoNovo } : {}),
+  };
+}
+
 // Peça criada antes de existir a lista começa pela imagem que já tinha.
 function versoesComANova(
   peca: { imagem_url: string | null; prompt_usado: string | null; created_at: string; briefing: unknown },
@@ -891,7 +971,8 @@ async function criarComDiretorArte(
     const r = await montarPromptDiretorArte({
       empresa: cliente.nome,
       nicho: cliente.nicho,
-      pedido: manual.prompt,
+      // Com os centavos já no pedido, o diretor desenha o preço com eles.
+      pedido: precosComCentavos(manual.prompt),
       identidade: identidadeParaInstrucao(cliente, brandKit, { evento }),
       // Só a guardada: reler aqui gastaria o tempo que a peça precisa para sair. Na
       // arte de evento ela fica de fora, porque descreve o visual da marca.
@@ -899,7 +980,7 @@ async function criarComDiretorArte(
       arteDeEvento: evento,
       direcaoVisual: direcaoDosControles(manual),
       objetivo: orientacaoDoObjetivo(manual.objetivo),
-      textosObrigatorios: textosObrigatoriosEmTexto(manual.obrigatorios),
+      textosObrigatorios: precosComCentavos(textosObrigatoriosEmTexto(manual.obrigatorios) ?? "") || undefined,
       contatos: contatosParaInstrucao(brandKit),
       formato: manual.formato ?? "feed-4-5",
       temFotoProduto: ctx.temFotoProduto,

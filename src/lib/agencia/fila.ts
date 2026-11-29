@@ -30,6 +30,19 @@ export async function enfileirar(
   }
 }
 
+// Job ainda por fazer ou em curso para esta peça. Pedido repetido não pode pôr
+// outro: os dois rodariam e pagariam a imagem duas vezes.
+export async function temJobAberto(referenciaId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("fila_jobs")
+    .select("id")
+    .eq("referencia_id", referenciaId)
+    .in("status", ["pendente", "processando"])
+    .limit(1);
+  if (error) throw new Error("Não consegui consultar a fila.");
+  return (data ?? []).length > 0;
+}
+
 // Reserva um job para processamento. O `.eq("status", "pendente")` dentro do
 // próprio UPDATE é o que impede dois workers de pegarem o mesmo job quando
 // duas execuções do cron se sobrepõem — mesma ideia do débito atômico de

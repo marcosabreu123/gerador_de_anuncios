@@ -48,7 +48,7 @@ Em "mudanca":
 - Olhe a arte e nomeie cada elemento como ele aparece nela, dizendo onde está.
 - Descreva o resultado, não a intenção. "Em formato de desenho" vira "ilustração 2D de desenho animado, com contorno preto marcado, cores chapadas e sombras simples". "Fundo mais escuro" diz qual fundo e o quanto.
 - Pedido de tamanho sem número vira número: "maior" é cerca de 30% maior, e "um pouco maior" é cerca de 15%.
-- Texto novo vai entre aspas, exatamente como o operador escreveu, dizendo qual texto da arte ele substitui ou onde ele entra.
+- Texto novo vai entre aspas, exatamente como o operador escreveu, dizendo qual texto da arte ele substitui ou onde ele entra. Preço novo leva os centavos: "R$ 14" vira "R$ 14,00".
 - Só entra texto que o operador escreveu ou que o pedido mandou tirar de uma imagem. Pedido de tema sem texto, como "a promoção é para Black Friday", mostra o tema com as palavras do pedido, num título ou selo que a arte já tem, sem frase nova.
 - Inclua só o que deixaria a cena errada se não mudasse junto: o entregador em desenho leva junto a moto em que ele está.
 - Use o espaço livre da arte. Só mova algo se o que foi pedido não couber. Mova texto primeiro: foto, pessoa e produto só saem do lugar se o pedido falar deles ou se for o único jeito.

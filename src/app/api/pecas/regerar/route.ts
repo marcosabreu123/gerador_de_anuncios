@@ -1,12 +1,14 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { enfileirar } from "@/lib/agencia/fila";
+import { enfileirar, temJobAberto } from "@/lib/agencia/fila";
 import { doNossoStorage } from "@/lib/agencia/imagens-pedido";
 import { MAX_IMAGENS_AJUSTE, type BriefingPecaManual } from "@/lib/agencia/types";
 import { formatoPedidoExplicitamente } from "@/lib/image-dimensions";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+const EM_ANDAMENTO = "Essa arte já está sendo gerada. Espere ela sair para pedir outro ajuste.";
 
 interface Body {
   pecaId: string;
@@ -65,6 +67,14 @@ export async function POST(request: NextRequest) {
 
   const briefing = (peca.briefing ?? {}) as BriefingPecaManual;
 
+  // Peça na fila ou gerando não aceita outro pedido: os dois jobs rodariam, e a
+  // imagem sairia paga duas vezes, como num clique duplo de 26/11/2026. Peça presa
+  // nesse status sem job nenhum, que o worker largou, pode voltar.
+  const ocupada = peca.status === "pendente" || peca.status === "gerando";
+  if (ocupada && (await temJobAberto(peca.id))) {
+    return NextResponse.json({ error: EM_ANDAMENTO, emAndamento: true }, { status: 409 });
+  }
+
   // Lâmina de carrossel sem arte segue o visual da capa: sem a capa pronta, ela não
   // tem o que seguir. A capa, quando sai, já põe as lâminas na fila sozinha.
   if (briefing.carrossel && briefing.carrossel.lamina > 1 && !peca.imagem_url) {
@@ -86,6 +96,7 @@ export async function POST(request: NextRequest) {
   delete semFormatoPendente.formatoNovo;
   delete semFormatoPendente.imagensAjuste;
 
+  let novoBriefing: BriefingPecaManual | undefined;
   if (instrucao) {
     // O ajuste entra no próprio prompt e ACUMULA: o segundo pedido não pode
     // apagar o primeiro ("mais escuro" + "preço maior" valem juntos).
@@ -112,10 +123,7 @@ export async function POST(request: NextRequest) {
         ? { formato: formatoNovo }
         : {};
 
-    await supabase
-      .from("pecas")
-      .update({ briefing: { ...semFormatoPendente, ...ajuste, prompt: promptAcumulado } })
-      .eq("id", peca.id);
+    novoBriefing = { ...semFormatoPendente, ...ajuste, prompt: promptAcumulado };
   } else if (briefing.adaptadaDe && !peca.imagem_url) {
     // Peça do "Outro formato" que ainda não saiu: tentar de novo é adaptar de novo
     // a mesma arte, não criar outra do zero com o pedido antigo.
@@ -126,10 +134,21 @@ export async function POST(request: NextRequest) {
     const limpo = { ...semFormatoPendente };
     delete limpo.ajusteSobreUrl;
     delete limpo.instrucaoAjuste;
-    await supabase.from("pecas").update({ briefing: limpo }).eq("id", peca.id);
+    novoBriefing = limpo;
   }
 
-  await supabase.from("pecas").update({ status: "pendente", erro: null }).eq("id", peca.id);
+  // Briefing e status mudam juntos, e só se o status ainda for o que foi lido: de
+  // dois pedidos que chegam ao mesmo tempo, o segundo não acha mais a peça como
+  // estava e volta sem pôr outro job.
+  const { data: reservada } = await supabase
+    .from("pecas")
+    .update({ ...(novoBriefing ? { briefing: novoBriefing } : {}), status: "pendente", erro: null })
+    .eq("id", peca.id)
+    .eq("status", peca.status)
+    .select("id");
+  if (!reservada?.length) {
+    return NextResponse.json({ error: EM_ANDAMENTO, emAndamento: true }, { status: 409 });
+  }
   await enfileirar("gerar_peca", peca.id);
 
   dispararWorker(request);

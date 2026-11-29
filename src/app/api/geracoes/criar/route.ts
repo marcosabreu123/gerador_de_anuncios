@@ -49,7 +49,7 @@ export const maxDuration = 120;
 
 const MAX_IMAGENS_POR_PEDIDO = 4;
 
-const MODOS_VALIDOS: ModoImagemEnviada[] = ["referencia", "melhoria_recompositiva", "nova_versao_criativa"];
+const MODOS_VALIDOS: ModoImagemEnviada[] = ["referencia", "ajustar_arte", "melhoria_recompositiva", "nova_versao_criativa"];
 
 const FORMATOS_VALIDOS: Formato[] = ["story-9-16", "feed-4-5", "quadrado-1-1"];
 const ESTILOS_VALIDOS: EstiloComunicacao[] = [
@@ -195,9 +195,14 @@ export async function POST(request: NextRequest) {
   if (!prompt.trim() && !arteBaseUrl) {
     return NextResponse.json({ error: "Descreva o que você precisa (ou grave o áudio)." }, { status: 400 });
   }
+  // Ajustar edita a arte enviada, e sem dizer o que mudar ela voltaria igual.
+  if (arteBaseUrl && modoTransformacao === "ajustar_arte") {
+    if (!prompt.trim()) return NextResponse.json({ error: "Escreva o que mudar na arte." }, { status: 400 });
+    quantidade = 1;
+  }
   // Com arte-base o texto é opcional: a escolha de melhorar ou recriar já diz o
   // que fazer, e a arte traz as informações da campanha.
-  if (!prompt.trim() && modoTransformacao !== "referencia") {
+  if (!prompt.trim() && modoTransformacao !== "referencia" && modoTransformacao !== "ajustar_arte") {
     prompt = PEDIDO_SEM_TEXTO[modoTransformacao];
   }
   // O prazo é um dia do calendário de São Paulo, como o vencimento do plano.

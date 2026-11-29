@@ -90,6 +90,8 @@ export async function POST(request: NextRequest) {
     ...(fotosDoBriefing(base).length > 0 ? { produtoRefIds: fotosDoBriefing(base) } : {}),
     ...(base.objetivo ? { objetivo: base.objetivo } : {}),
     ...(base.obrigatorios?.length ? { obrigatorios: base.obrigatorios } : {}),
+    // O QR de verdade vai junto: o gerador redesenha o da arte, e ele é colado por cima.
+    ...(base.qrCode ? { qrCode: base.qrCode } : {}),
     variacao: 0,
     total: 1,
     ajusteSobreUrl: fonte.imagem_url as string,

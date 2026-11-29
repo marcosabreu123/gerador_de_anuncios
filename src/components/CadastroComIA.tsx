@@ -923,6 +923,7 @@ export default function CadastroComIA({ hoje, precos }: { hoje: string; precos: 
                           onChange={(e) => mudarNomeParceiro(a.id, e.target.value)}
                           maxLength={120}
                           aria-label={`Nome que aciona a ${rotuloDoAnexo(a.id)}`}
+                          title="Mais de um nome? Separe por vírgula."
                           placeholder="Nome no pedido"
                           className="input min-h-8 py-1 px-2 lg:text-[13px]"
                         />

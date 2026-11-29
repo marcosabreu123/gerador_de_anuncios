@@ -96,10 +96,15 @@ export default function PecasDoPedido({
   const [erroAnexo, setErroAnexo] = useState<string | null>(null);
   const [arrastando, setArrastando] = useState(false);
   const inputAnexo = useRef<HTMLInputElement>(null);
+  // Peça cujo pedido de regerar está saindo. O ref barra o clique duplo antes de a
+  // tela redesenhar: dois pedidos viravam duas imagens pagas.
+  const [enviando, setEnviando] = useState<string | null>(null);
+  const enviandoRef = useRef(false);
   // As peças de um pedido são todas do mesmo cliente.
   const clienteId = pecas[0]?.cliente_id;
 
-  const emAndamento = pecas.some((p) => p.status === "pendente" || p.status === "gerando");
+  const emCurso = (p: Peca) => p.status === "pendente" || p.status === "gerando";
+  const emAndamento = pecas.some(emCurso);
   // No carrossel, as lâminas depois da capa só entram na fila quando ela fica pronta
   // (ver gerar-peca.ts). Até lá estão pendentes, mas cutucar o worker por elas é à toa.
   const laminas = pecas.filter((p) => laminaDa(p));
@@ -169,6 +174,9 @@ export default function PecasDoPedido({
   }
 
   async function regerar(pecaId: string, texto?: string) {
+    if (enviandoRef.current) return;
+    enviandoRef.current = true;
+    setEnviando(pecaId);
     setErro(null);
     try {
       const res = await fetch("/api/pecas/regerar", {
@@ -188,6 +196,9 @@ export default function PecasDoPedido({
       router.refresh();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao regerar a peça.");
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(null);
     }
   }
 
@@ -363,7 +374,12 @@ export default function PecasDoPedido({
                 )}
               </div>
 
-              {peca.erro && <p className="text-[13px] text-[var(--danger)]">{peca.erro}</p>}
+              {/* Numa arte pronta, o erro é um aviso, como o do QR que não pôde ser trocado. */}
+              {peca.erro && (
+                <p className={`text-[13px] ${peca.status === "erro" ? "text-[var(--danger)]" : "text-[var(--warning)]"}`}>
+                  {peca.erro}
+                </p>
+              )}
 
               {peca.imagem_url && (
                 <div className="flex flex-wrap gap-2">
@@ -484,8 +500,14 @@ export default function PecasDoPedido({
               )}
 
               {peca.status === "erro" && (
-                <button type="button" onClick={() => regerar(peca.id)} className="btn btn-outline btn-sm self-start">
-                  Tentar de novo
+                <button
+                  type="button"
+                  onClick={() => regerar(peca.id)}
+                  disabled={enviando !== null}
+                  className="btn btn-outline btn-sm self-start"
+                >
+                  {enviando === peca.id && <span className="spinner" aria-hidden="true" />}
+                  {enviando === peca.id ? "Enviando…" : "Tentar de novo"}
                 </button>
               )}
 
@@ -596,10 +618,12 @@ export default function PecasDoPedido({
                     <button
                       type="button"
                       onClick={() => regerar(peca.id, instrucao)}
-                      disabled={!instrucao.trim() || enviandoAnexo}
+                      disabled={!instrucao.trim() || enviandoAnexo || enviando !== null || emCurso(peca)}
+                      title={emCurso(peca) ? "Espere esta versão sair para pedir outro ajuste" : undefined}
                       className="btn btn-primary btn-sm"
                     >
-                      Regerar com esse ajuste
+                      {enviando === peca.id && <span className="spinner" aria-hidden="true" />}
+                      {enviando === peca.id ? "Enviando…" : "Regerar com esse ajuste"}
                     </button>
                     <button
                       type="button"
@@ -617,6 +641,11 @@ export default function PecasDoPedido({
                     </button>
                   </div>
                   {erroAnexo && <p className="text-[13px] text-[var(--danger)]">{erroAnexo}</p>}
+                  {emCurso(peca) && enviando !== peca.id && (
+                    <p className="text-[13px] text-[var(--muted)]">
+                      Esta arte está sendo refeita. Espere ela sair para pedir outro ajuste.
+                    </p>
+                  )}
                 </div>
               )}
             </div>

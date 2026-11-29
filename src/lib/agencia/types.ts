@@ -72,7 +72,8 @@ export const TIPOS_REFERENCIA: Record<TipoReferencia, { label: string; ajuda: st
   // A descrição guarda o nome que aciona a logo (ver logo-parceiro.ts).
   logo_parceiro: {
     label: "Logo de parceiro",
-    ajuda: "Logo de programa ou parceiro, como a do CNH do Brasil. Entra na arte só quando o pedido citar o nome escrito aqui.",
+    ajuda:
+      "Logo de programa ou parceiro, como a do CNH do Brasil. Entra na arte só quando o pedido citar o nome escrito aqui. Se ela tiver mais de um nome, separe por vírgula.",
   },
 };
 
@@ -164,9 +165,12 @@ export interface PlanoPedido {
 
 // O que fazer com a imagem que o operador enviou junto do pedido.
 // referencia: o pedido manda, e cada imagem entra no papel marcado (ver PapelImagem).
+// ajustar_arte: a mesma arte, editada como no botão de ajuste: muda só o que o
+//   operador escreveu. Entrou em 28/11/2026, porque "não altere nada, só aumente a
+//   resolução" no "Usar no pedido" virou uma arte nova.
 // melhoria_recompositiva: mesma campanha, composição claramente melhor.
 // nova_versao_criativa: mesmas informações, design recriado do zero.
-export type ModoImagemEnviada = "referencia" | "melhoria_recompositiva" | "nova_versao_criativa";
+export type ModoImagemEnviada = "referencia" | "ajustar_arte" | "melhoria_recompositiva" | "nova_versao_criativa";
 
 // O que a geração usa de uma imagem enviada com o pedido. O gerador de imagem copia
 // o layout de tudo o que recebe inteiro, como os testes de 23/11/2026 mostraram.
@@ -299,6 +303,10 @@ export interface BriefingPecaManual {
   formatoNovo?: Formato;
   // Todas as imagens que a peça já teve, da mais antiga à mais nova.
   versoes?: VersaoPeca[];
+  // O QR code de verdade, recortado da imagem em que o operador o mandou. O gerador
+  // redesenha todo QR que recebe, e o desenho não abre: depois de cada geração, este
+  // recorte é colado por cima do que ele desenhou (ver qr-code.ts).
+  qrCode?: { url: string };
   // Índice e total da leva: quando se pede mais de uma imagem, cada peça
   // recebe instrução de buscar uma direção criativa diferente das irmãs.
   variacao: number;

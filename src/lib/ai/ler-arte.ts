@@ -27,6 +27,9 @@ export interface LeituraDaArte {
   ladoDoProduto: "esquerda" | "direita" | "centro";
   recortesProduto: RecorteDescrito[];
   recorteLogo: Recorte | null;
+  // Logos de outras marcas que a arte mostra, como a de um aplicativo de entrega ao
+  // lado de "Peça agora pelo". O nome delas não está nos textos: é desenho de logo.
+  logosParceiros: { nome: string; recorte: Recorte | null }[];
 }
 
 const SYSTEM_LEITURA = `Você recebe uma arte publicitária pronta e transcreve o que há nela. Não opine e não melhore nada.
@@ -39,14 +42,16 @@ Responda SOMENTE com um objeto JSON:
   "layout": "em uma frase, como a arte está organizada: onde ficam o título, o preço, o produto e a logo",
   "ladoDoProduto": "esquerda, direita ou centro: de que lado da arte está a maior massa do produto",
   "recortesProduto": [{ "mostra": "o que este recorte mostra, com a quantidade", "x": 0.1, "y": 0.2, "largura": 0.5, "altura": 0.6 }],
-  "recorteLogo": { "x": 0.8, "y": 0.05, "largura": 0.15, "altura": 0.1 }
+  "recorteLogo": { "x": 0.8, "y": 0.05, "largura": 0.15, "altura": 0.1 },
+  "logosParceiros": [{ "nome": "o nome que a logo mostra", "x": 0.6, "y": 0.85, "largura": 0.2, "altura": 0.08 }]
 }
 
 "textos" deixa de fora o que faz parte do desenho da logo e o que está impresso no rótulo do produto. Um preço é um bloco só, com a moeda junto do valor: "R$ 29,90", mesmo que a arte desenhe o "R$" menor ou separado.
 "cores" traz de duas a quatro cores que definem a arte.
 Os recortes usam frações da imagem, de 0 a 1, com x e y no canto superior esquerdo.
 "recortesProduto" cobre todos os produtos anunciados, com a quantidade que aparece: três copos lado a lado continuam três copos. Itens juntos vão numa caixa só, e grupos em lugares diferentes da arte, como cada sabor com o seu preço, vão em caixas separadas, no máximo ${MAX_RECORTES_POR_IMAGEM}. Nenhuma caixa pode ter texto da arte dentro, como título, preço ou chamada; o rótulo impresso no produto faz parte dele. Se um grupo não couber numa caixa sem texto, recorte os itens dele separados. "mostra" diz o que está na caixa, como "três copos de açaí com morango e granola". Sem produto, ou se não der para recortar sem pegar texto, use [].
-"recorteLogo" cobre só a logo. Se a arte não tiver logo, ou se não der para recortar sem pegar texto, use null.`;
+"recorteLogo" cobre só a logo de quem anuncia. Se a arte não tiver logo, ou se não der para recortar sem pegar texto, use null.
+"logosParceiros" traz as logos de outras marcas que aparecem na arte, como a de um aplicativo de entrega, de um parceiro ou de um programa, cada uma com o nome que ela mostra e a caixa dela. A logo de quem anuncia e a marca impressa no rótulo do produto não entram. Sem nenhuma, use [].`;
 
 export async function lerArte(
   arte: EntradaImagem,
@@ -93,6 +98,7 @@ export async function lerArte(
       ladoDoProduto: o.ladoDoProduto === "esquerda" || o.ladoDoProduto === "direita" ? o.ladoDoProduto : "centro",
       recortesProduto: normalizarRecortesDescritos(o.recortesProduto, produto || "o produto anunciado"),
       recorteLogo: normalizarRecorte(o.recorteLogo),
+      logosParceiros: logosDeOutrasMarcas(o.logosParceiros),
     },
     uso: {
       modelo: TEXT_PROMPT_BUILDER_MODEL,
@@ -100,6 +106,19 @@ export async function lerArte(
       saida: completion.usage?.completion_tokens ?? 0,
     },
   };
+}
+
+// No máximo duas, como as logos de parceiro do cadastro.
+function logosDeOutrasMarcas(bruto: unknown): LeituraDaArte["logosParceiros"] {
+  if (!Array.isArray(bruto)) return [];
+  return bruto
+    .map((item) => {
+      const o = (item ?? {}) as Record<string, unknown>;
+      const nome = typeof o.nome === "string" ? o.nome.trim() : "";
+      return { nome, recorte: normalizarRecorte(o) };
+    })
+    .filter((l) => l.nome.length > 0)
+    .slice(0, 2);
 }
 
 // A imagem de pé e sem a orientação no EXIF: o modelo que marca as caixas e o corte
@@ -113,6 +132,18 @@ export async function imagemDePe(entrada: EntradaImagem): Promise<EntradaImagem>
     return { ...entrada, base64: girada.toString("base64") };
   } catch {
     return entrada;
+  }
+}
+
+// Largura e altura como a imagem aparece, já de pé.
+export async function dimensoesDaEntrada(entrada: EntradaImagem): Promise<{ largura: number; altura: number } | null> {
+  try {
+    const meta = await sharp(Buffer.from(entrada.base64, "base64")).metadata();
+    if (!meta.width || !meta.height) return null;
+    const deitada = (meta.orientation ?? 1) >= 5;
+    return deitada ? { largura: meta.height, altura: meta.width } : { largura: meta.width, altura: meta.height };
+  } catch {
+    return null;
   }
 }
 

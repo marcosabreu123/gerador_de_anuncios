@@ -23,7 +23,7 @@ Os papéis:
 - "layout": a arte nova segue a organização desta imagem. Descreva a organização.
 - "estilo": cores, clima e acabamento. Descreva.
 
-Quando o operador marcou papéis numa imagem, valem exatamente esses. Quando não marcou, decida pelo pedido: o que ele disser da imagem, como "com esses copos", "com esses preços" ou "igual a essa", define o papel. Se o pedido não disser nada dela, uma foto de produto sem cara de anúncio vira "produtos", e um anúncio pronto vira "estilo". "layout" só quando o pedido falar do layout, da organização ou do modelo da imagem, ou mandar fazer igual a ela.
+Quando o operador marcou papéis numa imagem, valem exatamente esses. Quando não marcou, decida pelo pedido: o que ele disser da imagem, como "com esses copos", "com esses preços" ou "igual a essa", define o papel. Se o pedido não disser nada dela, uma foto de produto sem cara de anúncio vira "produtos", e um anúncio pronto vira "estilo". "layout" só quando o pedido falar do layout, da organização ou do modelo da imagem, ou mandar fazer igual a ela. Pedido para manter a imagem, como "não altere nada", "a mesma arte", "só troque o preço" ou "aumente a resolução", quer a mesma arte: ela fica com "layout", "textos" e "produtos".
 
 Responda SOMENTE com um objeto JSON, com um item por imagem, na ordem em que chegaram:
 {
