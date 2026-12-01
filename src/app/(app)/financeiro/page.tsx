@@ -1,9 +1,9 @@
 import { requireSocio } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import PainelFinanceiro from "@/components/PainelFinanceiro";
-import { entradasDosPagamentos, mesDoEndereco, type Gasto } from "@/lib/agencia/financeiro";
+import { entradasDosPagamentos, type Gasto } from "@/lib/agencia/financeiro";
 import { lerSaldoOpenAI } from "@/lib/agencia/saldo-openai";
-import { hojeSP } from "@/lib/datas";
+import { hojeSP, mesDoEndereco } from "@/lib/datas";
 
 // O caixa da agência. Só sócio, como tudo que mostra dinheiro. Aqui só se lê o
 // banco: as contas e a tela ficam no PainelFinanceiro.

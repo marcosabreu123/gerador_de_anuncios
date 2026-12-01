@@ -14,8 +14,9 @@ function plural(artes: number): string {
 }
 
 // Colunas finas numa série só: quantas artes foram aprovadas em cada dia do mês. A dica
-// abre no hover e no foco; a tabela logo abaixo dá o mesmo dado sem mouse.
-export default function GraficoProducao({ dias, hoje }: { dias: ProducaoDoDia[]; hoje: number }) {
+// abre no hover e no foco; a tabela logo abaixo dá o mesmo dado sem mouse. Num mês que
+// já passou, `hoje` é nulo e nenhum dia fica marcado.
+export default function GraficoProducao({ dias, hoje }: { dias: ProducaoDoDia[]; hoje: number | null }) {
   const maior = Math.max(...dias.map((d) => d.artes));
   const teto = tetoDoEixo(maior);
   const marcas = [teto, teto / 2, 0];

@@ -2,8 +2,6 @@ import Link from "next/link";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
   CircleDollarSign,
   Scale,
   Trash2,
@@ -13,6 +11,7 @@ import {
 import { removerGasto } from "@/app/(app)/financeiro/actions";
 import BotaoConfirmar from "@/components/BotaoConfirmar";
 import LancarGasto from "@/components/LancarGasto";
+import NavegacaoDoMes from "@/components/NavegacaoDoMes";
 import { CabecalhoPagina, EstadoVazio, TituloCard } from "@/components/ui";
 import {
   CATEGORIAS_GASTO,
@@ -22,11 +21,10 @@ import {
   type CategoriaGasto,
   type Entrada,
   type Gasto,
-  type MesFinanceiro,
   type SaldoOpenAI,
 } from "@/lib/agencia/financeiro";
 import { centavosParaBRL, formatarUSD, rotuloDoMetodo } from "@/lib/agencia/types";
-import { formatarDia } from "@/lib/datas";
+import { formatarDia, type MesEscolhido } from "@/lib/datas";
 
 // O caixa da agência: o dinheiro que entrou (pagamentos confirmados dos clientes)
 // e o que saiu (gastos lançados aqui). O Painel mostra outra coisa, o custo de
@@ -44,7 +42,7 @@ export default function PainelFinanceiro({
   gastos,
   saldo,
 }: {
-  mes: MesFinanceiro;
+  mes: MesEscolhido;
   hoje: string;
   // De todos os meses: o resumo do mês, o do ano e o "Desde o início" saem daqui.
   entradas: Entrada[];
@@ -72,7 +70,7 @@ export default function PainelFinanceiro({
         descricao="O caixa da agência: o que entrou dos clientes e o que saiu."
         acoes={
           <>
-            <NavegacaoDoMes rotulo={mes.rotulo} anterior={mes.anterior} seguinte={mes.seguinte} />
+            <NavegacaoDoMes base="/financeiro" mes={mes} />
             <LancarGasto hoje={hoje} mesAberto={mes.chave} />
           </>
         }
@@ -202,28 +200,6 @@ export default function PainelFinanceiro({
 }
 
 const soma = (valores: Record<string, number>) => Object.values(valores).reduce((s, v) => s + v, 0);
-
-function NavegacaoDoMes({ rotulo, anterior, seguinte }: { rotulo: string; anterior: string; seguinte: string | null }) {
-  return (
-    <nav aria-label="Mês" className="flex items-center gap-1">
-      <Link href={`/financeiro?mes=${anterior}`} className="btn btn-ghost btn-icone" aria-label="Mês anterior">
-        <ChevronLeft size={16} aria-hidden="true" />
-      </Link>
-      <span className="text-sm font-medium min-w-[9.5rem] text-center first-letter:uppercase inline-block">
-        {rotulo}
-      </span>
-      {seguinte ? (
-        <Link href={`/financeiro?mes=${seguinte}`} className="btn btn-ghost btn-icone" aria-label="Mês seguinte">
-          <ChevronRight size={16} aria-hidden="true" />
-        </Link>
-      ) : (
-        <span className="btn btn-ghost btn-icone opacity-35 pointer-events-none" aria-hidden="true">
-          <ChevronRight size={16} />
-        </span>
-      )}
-    </nav>
-  );
-}
 
 // No celular a data e o ícone saem da linha (a data vai para a linha de baixo):
 // com eles, sobravam uns 50px para o nome.

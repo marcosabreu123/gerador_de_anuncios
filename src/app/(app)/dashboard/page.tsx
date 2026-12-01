@@ -1,15 +1,18 @@
 import { requireSocio } from "@/lib/auth";
 import PainelDoMes from "@/components/PainelDoMes";
-import { diaDoMesAgora, mesAtual, relatorioDoMes } from "@/lib/agencia/relatorio";
+import { periodoDoMes, relatorioDoMes } from "@/lib/agencia/relatorio";
+import { hojeSP, mesDoEndereco } from "@/lib/datas";
 
-export default async function DashboardPage() {
+// O mês vem do endereço (?mes=2026-11); sem ele, o mês de hoje em São Paulo.
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ mes?: string }> }) {
   await requireSocio();
-  const relatorio = await relatorioDoMes(mesAtual());
-  const mes = new Date().toLocaleDateString("pt-BR", {
-    month: "long",
-    year: "numeric",
-    timeZone: "America/Sao_Paulo",
-  });
+  const { mes: mesPedido } = await searchParams;
+  const hoje = hojeSP();
+  const mes = mesDoEndereco(mesPedido, hoje);
+  const relatorio = await relatorioDoMes(periodoDoMes(mes.chave));
 
-  return <PainelDoMes {...relatorio} mes={mes} hoje={diaDoMesAgora()} />;
+  // Só o mês de hoje tem um dia de hoje para marcar no gráfico.
+  const diaDeHoje = mes.chave === hoje.slice(0, 7) ? Number(hoje.slice(8, 10)) : null;
+
+  return <PainelDoMes {...relatorio} mes={mes} hoje={diaDeHoje} />;
 }

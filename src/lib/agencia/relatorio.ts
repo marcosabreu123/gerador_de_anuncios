@@ -23,11 +23,11 @@ export interface PeriodoRelatorio {
   fim: string; // ISO
 }
 
-// Mês corrente no relógio de São Paulo. O servidor roda em UTC: pelo mês dele,
-// das 21h do último dia em diante o painel já mostrava o mês seguinte, vazio.
+// O mês AAAA-MM inteiro no relógio de São Paulo. O servidor roda em UTC: pelo mês
+// dele, das 21h do último dia em diante o painel já mostrava o mês seguinte, vazio.
 // São Paulo não tem horário de verão desde 2019, então o fuso é sempre -03:00.
-export function mesAtual(agora: Date = new Date()): PeriodoRelatorio {
-  const [ano, mes] = hojeSP(agora).split("-");
+export function periodoDoMes(chave: string): PeriodoRelatorio {
+  const [ano, mes] = chave.split("-");
   const ultimoDia = new Date(Date.UTC(Number(ano), Number(mes), 0)).getUTCDate();
   return {
     inicio: new Date(`${ano}-${mes}-01T00:00:00-03:00`).toISOString(),
@@ -35,12 +35,12 @@ export function mesAtual(agora: Date = new Date()): PeriodoRelatorio {
   };
 }
 
+export function mesAtual(agora: Date = new Date()): PeriodoRelatorio {
+  return periodoDoMes(hojeSP(agora).slice(0, 7));
+}
+
 // O dia é o de São Paulo: em UTC, o que sai depois das 21h cairia no dia seguinte.
 const DIA_EM_SP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", day: "numeric" });
-
-export function diaDoMesAgora(): number {
-  return Number(DIA_EM_SP.format(new Date()));
-}
 
 // Artes aprovadas em cada dia do período.
 export interface ProducaoDoDia {

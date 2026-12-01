@@ -46,3 +46,49 @@ export function formatarDia(dia: string): string {
   const [ano, mes, d] = dia.split("-");
   return `${d}/${mes}/${ano}`;
 }
+
+// ---------- Mês escolhido (Painel e Financeiro) ----------
+
+const MES_E_ANO = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+const SO_O_MES = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" });
+
+// "novembro de 2026", ou só "novembro".
+export function nomeDoMes(chave: string, comAno = true): string {
+  const [ano, mes] = chave.split("-").map(Number);
+  return (comAno ? MES_E_ANO : SO_O_MES).format(new Date(Date.UTC(ano, mes - 1, 1)));
+}
+
+export interface MesEscolhido {
+  chave: string; // AAAA-MM
+  ano: string;
+  inicio: string; // AAAA-MM-DD
+  fim: string; // AAAA-MM-DD
+  rotulo: string; // "novembro de 2026"
+  anterior: string; // AAAA-MM
+  // Nulo no mês de hoje: o futuro ainda não tem nada.
+  seguinte: string | null;
+}
+
+function chaveDoMes(ano: number, mes: number): string {
+  const data = new Date(Date.UTC(ano, mes - 1, 1));
+  return `${data.getUTCFullYear()}-${String(data.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+// O mês do endereço (?mes=2026-10). Fora do formato ou depois de hoje, vale o
+// mês de hoje em São Paulo.
+export function mesDoEndereco(valor: string | undefined, hoje: string = hojeSP()): MesEscolhido {
+  const mesDeHoje = hoje.slice(0, 7);
+  const pedido = /^\d{4}-(0[1-9]|1[0-2])$/.test(valor ?? "") && valor! <= mesDeHoje ? valor! : mesDeHoje;
+  const [ano, mes] = pedido.split("-").map(Number);
+  const ultimoDia = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+  const seguinte = chaveDoMes(ano, mes + 1);
+  return {
+    chave: pedido,
+    ano: String(ano),
+    inicio: `${pedido}-01`,
+    fim: `${pedido}-${String(ultimoDia).padStart(2, "0")}`,
+    rotulo: nomeDoMes(pedido),
+    anterior: chaveDoMes(ano, mes - 1),
+    seguinte: seguinte <= mesDeHoje ? seguinte : null,
+  };
+}
