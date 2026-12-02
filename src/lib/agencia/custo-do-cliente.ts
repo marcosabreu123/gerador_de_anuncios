@@ -1,11 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { todasAsLinhas } from "@/lib/supabase/todas-as-linhas";
 import { categoriaDaGeracao, custoVazio, type CustoPorCategoria, type GeracaoParaCusto } from "./custo-por-etapa";
-import { mesAtual } from "./relatorio";
+import { mesAtual, type PeriodoRelatorio } from "./relatorio";
 
-// O custo de IA de um cliente para a aba Custo: o mês corrente e tudo desde o
-// cadastro, separados pelo que gerou o gasto, mais o custo de cada pedido. As artes
-// aprovadas seguem a conta do Painel: no mês, as aprovadas no mês.
+// O custo de IA de um cliente para a aba Custo: o mês escolhido (o de hoje, se
+// nenhum) e tudo desde o cadastro, separados pelo que gerou o gasto, mais o custo
+// de cada pedido. As artes aprovadas seguem a conta do Painel: no mês, as
+// aprovadas no mês.
 
 export interface CustoDoPeriodo {
   custos: CustoPorCategoria;
@@ -32,8 +33,11 @@ function periodoVazio(): CustoDoPeriodo {
   return { custos: custoVazio(), total: 0, geradas: 0, aprovadas: 0 };
 }
 
-export async function custoDoCliente(supabase: SupabaseClient, clienteId: string): Promise<CustoDoCliente> {
-  const periodo = mesAtual();
+export async function custoDoCliente(
+  supabase: SupabaseClient,
+  clienteId: string,
+  periodo: PeriodoRelatorio = mesAtual(),
+): Promise<CustoDoCliente> {
   const inicio = Date.parse(periodo.inicio);
   const fim = Date.parse(periodo.fim);
   const noMes = (instante: string | null) => {

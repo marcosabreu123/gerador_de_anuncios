@@ -1,24 +1,14 @@
-import Link from "next/link";
-import {
-  BadgeCheck,
-  Banknote,
-  CalendarClock,
-  Receipt,
-  TrendingDown,
-  TrendingUp,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
+import { BadgeCheck, Banknote, Receipt, TrendingDown, TrendingUp, Users, type LucideIcon } from "lucide-react";
 import CustoPorEtapa from "@/components/CustoPorEtapa";
 import GraficoProducao from "@/components/GraficoProducao";
-import NavegacaoDoMes from "@/components/NavegacaoDoMes";
+import NavegacaoDoMes, { AvisoMesVazio } from "@/components/NavegacaoDoMes";
 import TabelaPorCliente from "@/components/TabelaPorCliente";
 import { CabecalhoPagina, EstadoVazio, LegendaSituacao, TituloCard } from "@/components/ui";
 import { retrabalho } from "@/lib/agencia/custo-por-etapa";
 import { totalizar, type RelatorioDoMes } from "@/lib/agencia/relatorio";
 import { DIAS_PARA_INATIVO, type SituacaoCliente } from "@/lib/agencia/situacao-cliente";
 import { formatarBRL, teveMovimento } from "@/lib/agencia/types";
-import { nomeDoMes, type MesEscolhido } from "@/lib/datas";
+import type { MesEscolhido } from "@/lib/datas";
 
 // Painel dos sócios: um mês de relance, o de hoje ou um que já passou. Receita e
 // margem contam só quem paga; o custo de geração e as artes aprovadas contam
@@ -40,8 +30,6 @@ export default function PainelDoMes({
 }: RelatorioDoMes & { mes: MesEscolhido; hoje: number | null }) {
   const totais = totalizar(resumos);
 
-  // Mês que acabou de virar abre zerado. Sem este aviso parecia que o custo
-  // tinha sumido, e o mês anterior ficava fora de alcance.
   const mesDeHojeVazio = mes.seguinte === null && totais.geracoes === 0;
 
   // Arquivado só aparece se teve alguma coisa no mês; os outros, sempre.
@@ -67,17 +55,7 @@ export default function PainelDoMes({
         acoes={<NavegacaoDoMes base="/dashboard" mes={mes} />}
       />
 
-      {mesDeHojeVazio && (
-        <div className="card px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="flex items-center gap-2.5 text-sm">
-            <CalendarClock size={16} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
-            Nenhuma arte gerada em {nomeDoMes(mes.chave, false)} ainda, por isso o custo está zerado.
-          </p>
-          <Link href={`/dashboard?mes=${mes.anterior}`} className="btn btn-outline btn-sm shrink-0 self-start sm:self-auto">
-            Ver {nomeDoMes(mes.anterior, false)}
-          </Link>
-        </div>
-      )}
+      {mesDeHojeVazio && <AvisoMesVazio base="/dashboard" mes={mes} />}
 
       <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 lg:gap-4" aria-label="Resumo do mês">
         <Indicador

@@ -7,10 +7,11 @@ import Abas, { type Aba } from "@/components/Abas";
 import BotaoEnviar from "@/components/BotaoEnviar";
 import type { RenovacaoPlano } from "@/components/CamposPlano";
 import CustoPorEtapa from "@/components/CustoPorEtapa";
+import NavegacaoDoMes, { AvisoMesVazio } from "@/components/NavegacaoDoMes";
 import PlanoDoCliente from "@/components/PlanoDoCliente";
 import UploadMaterial from "@/components/UploadMaterial";
 import { Avatar, CabecalhoPagina, EstadoVazio, SeloStatus, TituloCard } from "@/components/ui";
-import { diasEntre, formatarDia } from "@/lib/datas";
+import { diasEntre, formatarDia, mesDoEndereco } from "@/lib/datas";
 import {
   JANELA_PADRAO,
   SELO_SITUACAO,
@@ -21,6 +22,7 @@ import {
 import { custoDoCliente, type CustoDoPeriodo } from "@/lib/agencia/custo-do-cliente";
 import { saldoDoCliente } from "@/lib/agencia/pacotes";
 import { pedidoEntregue, situacaoDoPrazo } from "@/lib/agencia/prazos";
+import { periodoDoMes } from "@/lib/agencia/relatorio";
 import { situacaoDoCliente, textoDoUltimoPedido, diasDesde } from "@/lib/agencia/situacao-cliente";
 import {
   alternarArquivoCliente,
@@ -47,10 +49,10 @@ export default async function ClientePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ renovar?: string }>;
+  searchParams: Promise<{ renovar?: string; mes?: string }>;
 }) {
   const { id } = await params;
-  const { renovar } = await searchParams;
+  const { renovar, mes: mesPedido } = await searchParams;
   const { perfil } = await requireOperador();
   const supabase = await createClient();
 
@@ -104,8 +106,10 @@ export default async function ClientePage({
       .limit(18),
     saldoDoCliente(id),
   ]);
-  // Custo é dado de gestão: o colaborador nem consulta.
-  const custo = gestao ? await custoDoCliente(supabase, id) : null;
+  // Custo é dado de gestão: o colaborador nem consulta. O mês da aba Custo vem do
+  // endereço (?mes=2026-11#custo); sem ele, o mês de hoje.
+  const mesCusto = mesDoEndereco(mesPedido);
+  const custo = gestao ? await custoDoCliente(supabase, id, periodoDoMes(mesCusto.chave)) : null;
 
   const brandKit = (brandKitRaw as BrandKit) ?? null;
   const referencias = (referenciasRaw ?? []) as Referencia[];
@@ -368,10 +372,22 @@ export default async function ClientePage({
     </div>
   );
 
+  const custoDoMesVazio =
+    custo && mesCusto.seguinte === null && custo.mes.total === 0 && custo.mes.geradas === 0 && custo.mes.aprovadas === 0;
+
   const custoAba = custo && (
     <div className="flex flex-col gap-4">
+      {custoDoMesVazio && <AvisoMesVazio base={`/clientes/${id}`} mes={mesCusto} ancora="custo" />}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-        <ResumoDeCusto titulo="Este mês" periodo={custo.mes} />
+        <ResumoDeCusto
+          titulo={
+            // A seta encosta na margem do card, alinhada com o valor de baixo.
+            <div className="-ml-2.5">
+              <NavegacaoDoMes base={`/clientes/${id}`} mes={mesCusto} ancora="custo" />
+            </div>
+          }
+          periodo={custo.mes}
+        />
         <ResumoDeCusto titulo="Desde o cadastro" periodo={custo.tudo} />
       </div>
 
@@ -607,11 +623,13 @@ export default async function ClientePage({
 }
 
 // O custo de um período: o total, quanto saiu por arte aprovada e para onde foi.
-function ResumoDeCusto({ titulo, periodo }: { titulo: string; periodo: CustoDoPeriodo }) {
+// O título tem a altura das setas de mês, para os valores dos dois cards ficarem
+// na mesma linha.
+function ResumoDeCusto({ titulo, periodo }: { titulo: React.ReactNode; periodo: CustoDoPeriodo }) {
   return (
     <section className="card p-5 flex flex-col gap-4">
       <div>
-        <p className="text-[13px] text-[var(--muted)]">{titulo}</p>
+        <div className="min-h-9 flex items-center text-[13px] text-[var(--muted)]">{titulo}</div>
         <p className="text-2xl font-semibold tracking-tight mt-1 tabular-nums">{formatarBRL(periodo.total)}</p>
         <p className="text-xs text-[var(--muted)] mt-1.5">
           {periodo.aprovadas > 0
