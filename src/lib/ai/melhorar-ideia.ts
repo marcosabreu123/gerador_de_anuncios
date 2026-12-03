@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { MAX_LAMINAS, MIN_LAMINAS } from "@/lib/agencia/carrossel";
 import { PROMESSAS } from "@/lib/agencia/promessas";
 import { PAPEIS_IMAGEM, type PapelImagem } from "@/lib/agencia/types";
+import { semRegrasProibidas } from "./agente-pedido";
 import { criarCompletionComRetry } from "./completions";
 import { dataAtual } from "./diretor-arte";
 import { leituraParaBriefing, type LeituraDasReferencias } from "./ler-referencias";
@@ -513,7 +514,9 @@ export async function melhorarIdeia(ctx: ContextoIdeia): Promise<IdeiaMelhorada>
   if (!conteudo) throw new Error("A IA não devolveu o briefing.");
 
   const resposta = JSON.parse(conteudo) as Record<string, unknown>;
-  const cadastro = `${ctx.identidade} ${ctx.contatos ?? ""}`;
+  // As regras proibidas ficam fora da conferência: "Nunca prometer garantia" não
+  // autoriza a arte a dizer "garantia", e número de proibição não é dado da peça.
+  const cadastro = `${semRegrasProibidas(ctx.identidade)} ${ctx.contatos ?? ""}`;
   const fonte = `${ctx.ideia} ${cadastro}`;
   const limpar = (lista: TextoDaArte[], comTitulos: unknown) =>
     lista.map(({ papel, texto }) => ({

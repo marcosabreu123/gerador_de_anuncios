@@ -54,6 +54,7 @@ export const LIMITE_CAMPO: Record<CampoFicha, number> = {
 };
 
 export const MAX_REGRAS = 12;
+export const LIMITE_REGRA = 200;
 
 // Mais que isso pesa na conversa e no cadastro; quem tem mais materiais completa
 // depois, na página do cliente.
@@ -119,9 +120,27 @@ export interface RespostaCadastro {
   transcricao?: string;
 }
 
+// O que passa do limite é cortado na última frase inteira. Se nenhuma frase inteira
+// guardar ao menos metade do texto que cabe, o corte cai na última palavra. O corte
+// seco deixava a tipografia terminando em "estilo de im".
+function cortarNoLimite(texto: string, limite: number): string {
+  if (texto.length <= limite) return texto;
+  const trecho = texto.slice(0, limite + 1);
+  let fimDaFrase = -1;
+  for (const m of trecho.matchAll(/[.!?;](?=\s)/g)) fimDaFrase = (m.index ?? -1) + 1;
+  const fimDaPalavra = trecho.lastIndexOf(" ");
+  const corte =
+    fimDaFrase >= limite / 2
+      ? trecho.slice(0, fimDaFrase)
+      : fimDaPalavra > 0
+        ? trecho.slice(0, fimDaPalavra)
+        : texto.slice(0, limite);
+  return corte.replace(/[\s,;:–—-]+$/, "");
+}
+
 function textoLimpo(valor: unknown, limite: number): string {
   if (typeof valor !== "string") return "";
-  return valor.replace(/\r/g, "").trim().slice(0, limite);
+  return cortarNoLimite(valor.replace(/\r/g, "").trim(), limite);
 }
 
 // Regras chegam como lista (do modelo) ou como texto de uma por linha (da tela).
@@ -132,7 +151,7 @@ function regrasEmTexto(valor: unknown): string {
       ? valor.split("\n")
       : [];
   return linhas
-    .map((l) => l.replace(/^\s*[-•*]\s*/, "").trim().slice(0, 200))
+    .map((l) => cortarNoLimite(l.replace(/^\s*[-•*]\s*/, "").trim(), LIMITE_REGRA))
     .filter(Boolean)
     .slice(0, MAX_REGRAS)
     .join("\n");

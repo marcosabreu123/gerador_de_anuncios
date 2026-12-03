@@ -546,7 +546,8 @@ export default function CadastroComIA({ hoje, precos }: { hoje: string; precos: 
   // Com a IA pensando, a resposta cairia na conversa nova.
   const semRecomecar =
     !carregado || Boolean(pensando) || (r.mensagens.length === 0 && preenchidos === 0 && pendentes.length === 0);
-  const promessas = CAMPOS_FICHA.flatMap((c) => {
+  // As regras proibidas ficam fora da conferência das artes, então podem ter a palavra.
+  const promessas = CAMPOS_FICHA.filter((c) => c !== "regras_proibidas").flatMap((c) => {
     const palavras = promessasEm(r.ficha[c]);
     return palavras.length > 0 ? [`“${palavras.join("”, “")}” em ${ROTULO_CAMPO[c]}`] : [];
   });

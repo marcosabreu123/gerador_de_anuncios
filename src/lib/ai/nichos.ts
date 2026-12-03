@@ -274,7 +274,7 @@ export const NICHOS: Record<string, GuiaNicho> = {
 
   tecnologia: {
     rotulo: "tecnologia, eletrônicos e assistência",
-    termos: ["celular", "eletrônico", "eletronico", "informática", "informatica", "computador", "notebook", "assistência técnica", "assistencia tecnica", "tecnologia", "games", "game", "eletro"],
+    termos: ["celular", "smartphone", "iphone", "apple", "eletrônico", "eletronico", "informática", "informatica", "computador", "notebook", "assistência técnica", "assistencia tecnica", "tecnologia", "games", "game", "eletro"],
     paleta: "preto, grafite, branco e um acento de luz (azul, ciano ou violeta) usado como glow controlado",
     luz: "luz de estúdio com reflexo nítido na tela e no vidro, contraluz sutil, fundo escuro com gradiente",
     cena: "superfície reflexiva, fundo escuro com profundidade, cabo ou acessório discreto",
@@ -334,6 +334,10 @@ export function citaAlgumTermo(texto: string, termos: string[]): boolean {
   return alvo.trim().length > 0 && termos.some((termo) => temTermo(alvo, termo));
 }
 
+// "Acessório" acompanha muitos ramos, como em "celulares e acessórios" e "pet shop e
+// acessórios". Por isso ele só decide quando nenhum outro termo casa.
+const TERMOS_AMBIGUOS = new Set(["acessorio"]);
+
 function acharGuia(texto: string): GuiaNicho | null {
   const alvo = ` ${limpar(texto)} `;
   if (!alvo.trim()) return null;
@@ -343,7 +347,7 @@ function acharGuia(texto: string): GuiaNicho | null {
     for (const termo of guia.termos) {
       if (!temTermo(alvo, termo)) continue;
       // Termo mais longo é mais específico: "hamburgueria" ganha de "lanche".
-      const peso = termo.length;
+      const peso = TERMOS_AMBIGUOS.has(limpar(termo)) ? 0 : termo.length;
       if (!melhor || peso > melhor.peso) melhor = { guia, peso };
     }
   }

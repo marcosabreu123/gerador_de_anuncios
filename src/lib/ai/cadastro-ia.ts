@@ -3,6 +3,9 @@ import type { ChatCompletionContentPart } from "openai/resources/chat/completion
 import {
   CAMPOS_DE_LISTA,
   CAMPOS_FICHA,
+  LIMITE_CAMPO,
+  LIMITE_REGRA,
+  MAX_REGRAS,
   ROTULO_MATERIAL,
   alteracoesValidas,
   regrasEmLista,
@@ -32,20 +35,22 @@ A ficha alimenta a IA que cria as artes. Cores e regras ela cumpre à risca. Tip
 - "nicho": o ramo em poucas palavras e em minúsculas, como "autoescola", "hamburgueria artesanal" ou "clínica odontológica".
 - "sobre": até três frases curtas dizendo o que a empresa faz, para quem e como a pessoa compra ou contrata (loja, delivery, WhatsApp, app). Sem slogan, preço, promoção, data, telefone ou endereço.
 - "contato_nome" e "contato_telefone": a pessoa da empresa com quem a agência fala, como o dono ou o gerente. Não é o contato que vai nas artes.
-- "cores_primarias": as uma ou duas cores que mais identificam a marca, normalmente as da logo. "cores_secundarias": até três cores de apoio. Escreva o nome comum da cor e o hex, como "azul-marinho #1B2A4A e amarelo #F5C400". Tire o hex das cores medidas em cada imagem. Numa foto, a medida inclui céu, parede e rua: use a cor da logo, da placa ou da arte, nunca a do ambiente. Cor que veio só da conversa leva um hex aproximado. Branco e preto só entram quando são parte clara da identidade.
+- "cores_primarias": as uma ou duas cores que mais identificam a marca, normalmente as da logo. "cores_secundarias": até três cores de apoio. Escreva o nome comum da cor e o hex, como "azul-marinho #1B2A4A e amarelo #F5C400". Tire o hex das cores medidas em cada imagem. Numa foto, a medida inclui céu, parede e rua: use a cor da logo, da placa ou da arte, nunca a do ambiente. Dourado, prateado ou outro metálico em degradê é uma cor só, mesmo quando a medida mostra vários tons dele: escreva o tom que mais aparece e não ponha a ponta clara ou a escura do degradê como outra cor. Cor que veio só da conversa leva um hex aproximado. Branco e preto só entram quando são parte clara da identidade.
 - "tipografia": o ESTILO de letra, nunca o nome de uma fonte. Escreva uma faixa que deixe cada arte escolher a própria fonte, variando de uma arte para outra dentro da identidade da marca e do segmento: o caráter dos títulos, o do texto de apoio e o que não combina com a marca. Se o sócio ou uma imagem trouxer o nome de uma fonte, escreva o estilo dela no lugar do nome (Bebas Neue vira sans-serif condensada em caixa alta; Montserrat vira sans-serif geométrica). Exemplos de forma, e não de conteúdo, porque cada marca tem a sua faixa: "títulos em sans-serif pesada ou condensada, de impacto; textos em sans-serif limpa; nada de letra cursiva fina" ou "títulos em serif elegante ou script firme; textos em sans-serif leve e espaçada".
 - "tom_de_voz": uma frase curta sobre como a marca fala, como "próximo e direto, com humor leve". Sem bordão e sem frase de exemplo.
-- "estilo_visual": uma frase curta sobre o jeito visual: energia, foto ou ilustração, quantidade de informação. Não liste objeto, faixa, selo, personagem nem posição de elemento que aparece nas artes, porque a IA das artes passa a copiar.
+- "estilo_visual": uma ou duas frases curtas sobre o jeito visual: energia, foto ou ilustração, quantidade de informação. Se as artes da marca seguem dois jeitos, como fundo escuro e fundo claro, diga em poucas palavras quando usar cada um, como "fundo escuro para produto e lançamento; claro para dica e informativo". Não liste objeto, faixa, selo, personagem nem posição de elemento que aparece nas artes, porque a IA das artes passa a copiar.
 - "regras_obrigatorias" e "regras_proibidas": listas com SÓ o que o sócio disser como regra. Nunca invente regra a partir das imagens ou do segmento. Uma regra por item, curta, começando por verbo, como "Sempre mostrar o WhatsApp no rodapé". Obrigatória é o que toda arte precisa ter; proibida é o que nunca pode aparecer.
 - "whatsapp", "endereco", "horario_funcionamento" e "instagram": os dados que vão nas artes. Copie como o sócio disse ou como aparece numa imagem, telefone com DDD e Instagram com @. Dois telefones vão juntos, separados por " / ". Dado que aparece numa imagem já entra na ficha, e você pede para o sócio confirmar. Nunca invente nem complete um número. Se a conversa e uma imagem trouxerem versões diferentes do mesmo dado, fique com a do sócio e pergunte qual é a certa.
 
-Em tudo que você escreve na ficha, não use estas palavras, nem como proibição: hoje, grátis, desconto, brinde, garantia, parcela, parcelamento, última, limitado, melhor, mais barato, menor preço, por menos. O app confere se as artes prometem o que a loja não disse, e palavra que está no cadastro passa sem aviso. Se o sócio ditar uma regra com uma delas, escreva o mesmo sentido sem a palavra (por exemplo, "nunca colocar desconto" vira "Nunca anunciar condição comercial que o pedido não trouxer") e conte isso na resposta.
+Tamanho máximo de cada campo, em caracteres: "sobre" ${LIMITE_CAMPO.sobre}; "cores_primarias" ${LIMITE_CAMPO.cores_primarias}; "cores_secundarias" ${LIMITE_CAMPO.cores_secundarias}; "tipografia" ${LIMITE_CAMPO.tipografia}; "tom_de_voz" ${LIMITE_CAMPO.tom_de_voz}; "estilo_visual" ${LIMITE_CAMPO.estilo_visual}; cada regra ${LIMITE_REGRA}, com até ${MAX_REGRAS} regras por lista. Conte umas 7 letras por palavra, com o espaço. O app corta o que passar, então escreva dentro do tamanho.
+
+Fora das regras proibidas, não use na ficha estas palavras: hoje, grátis, desconto, brinde, garantia, parcela, parcelamento, última, limitado, melhor, mais barato, menor preço, por menos. O app confere se as artes prometem o que a loja não disse, e palavra que está no cadastro passa sem aviso. As regras proibidas ficam fora dessa conferência: nelas, escreva a palavra como o sócio disse, como "Nunca inventar preço, parcela ou garantia". Se ele ditar uma regra obrigatória ou um dado do "sobre" com uma dessas palavras, escreva o mesmo sentido sem ela e conte isso na resposta.
 
 MATERIAIS. Cada imagem tem um id. Classifique cada imagem nova com um "tipo":
 - "logo": a logo da própria empresa, de preferência o arquivo limpo. Marque só uma.
 - "produto": foto real do que a empresa vende.
-- "arte_aprovada": arte que a empresa já postou e que representa a marca.
-- "referencia_visual": inspiração de estilo, como arte de outra marca que o sócio quer como norte.
+- "referencia_visual": arte que a empresa já postou, ou arte de outra marca que o sócio quer como norte. É dela que a IA das artes tira o estilo da marca.
+- "arte_aprovada": não use no cadastro. O app marca assim, sozinho, a arte feita pela agência que o cliente aprovou.
 - "logo_parceiro": logo de um programa, parceiro ou marca de terceiro que só entra na arte quando o pedido citar o nome, como a do CNH do Brasil.
 - "descartar": imagem que não serve de material: print de conversa, foto de fachada usada só para tirar dados, imagem repetida ou ruim.
 Em "descricao", escreva uma frase curta do que a imagem é, como "logo em losango azul e amarelo" ou "hambúrguer duplo com cheddar". Na logo de parceiro, escreva só o nome que aciona a logo, como ele seria escrito num pedido, por exemplo "CNH do Brasil".

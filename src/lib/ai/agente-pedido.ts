@@ -246,6 +246,8 @@ export async function transcreverAudio(
   };
 }
 
+const ROTULO_PROIBIDAS = "Nunca usar";
+
 // Identidade do cliente em texto corrido, para quem não recebe o briefing inteiro:
 // o diretor de arte e o prompt de melhorar arte-base. Na arte de evento saem as
 // cores, o estilo e a letra: fica o que a empresa é, o tom e as regras.
@@ -266,7 +268,16 @@ export function identidadeParaInstrucao(
   }
   partes.push(...regrasDoCliente(brandKit, evento));
   if (brandKit?.regras_proibidas?.length) {
-    partes.push(`Nunca usar${evento ? ` (${RESSALVA_DO_EVENTO})` : ""}: ${brandKit.regras_proibidas.join("; ")}`);
+    partes.push(`${ROTULO_PROIBIDAS}${evento ? ` (${RESSALVA_DO_EVENTO})` : ""}: ${brandKit.regras_proibidas.join("; ")}`);
   }
   return partes.join("\n");
+}
+
+// A identidade sem a linha das regras proibidas, para a conferência de promessas:
+// "Nunca prometer garantia" não autoriza a arte a dizer "garantia".
+export function semRegrasProibidas(identidade: string): string {
+  return identidade
+    .split("\n")
+    .filter((linha) => !linha.startsWith(ROTULO_PROIBIDAS))
+    .join("\n");
 }

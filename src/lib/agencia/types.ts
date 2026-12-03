@@ -61,13 +61,15 @@ export const TIPOS_REFERENCIA: Record<TipoReferencia, { label: string; ajuda: st
     label: "Foto de produto",
     ajuda: "Produtos reais do cliente, para a arte representar o que ele vende de verdade.",
   },
+  // Só a referência visual entra na leitura do estilo da marca (ver
+  // leitura-referencias.ts). Arte que a empresa já postou vai nela.
   arte_aprovada: {
     label: "Arte aprovada",
-    ajuda: "Peça que já deu certo. Vira padrão do cliente e reduz tentativa e erro nos próximos pedidos.",
+    ajuda: "Peça feita aqui e aprovada pelo cliente. O app guarda sozinho ao aprovar. Arte que a empresa já postou vai em Referência visual.",
   },
   referencia_visual: {
     label: "Referência visual",
-    ajuda: "Inspiração de paleta, clima e estética — nunca copiada literalmente.",
+    ajuda: "Arte que a empresa já postou, ou de outra marca que sirva de norte. A IA tira dela paleta, clima e estética, sem copiar.",
   },
   // A descrição guarda o nome que aciona a logo (ver logo-parceiro.ts).
   logo_parceiro: {
