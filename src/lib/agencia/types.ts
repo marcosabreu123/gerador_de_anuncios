@@ -59,7 +59,7 @@ export const TIPOS_REFERENCIA: Record<TipoReferencia, { label: string; ajuda: st
   },
   produto: {
     label: "Foto de produto",
-    ajuda: "Produtos reais do cliente, para a arte representar o que ele vende de verdade.",
+    ajuda: "Produtos reais do cliente ou fotos do lugar, como a fachada. Entram na arte quando o pedido escolhe a foto.",
   },
   // Só a referência visual entra na leitura do estilo da marca (ver
   // leitura-referencias.ts). Arte que a empresa já postou vai nela.
