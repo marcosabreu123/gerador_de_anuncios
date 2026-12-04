@@ -643,12 +643,20 @@ function comLogosParceiros(ficha: FichaCriativa, nomes: string[]): FichaCriativa
 // Com logo anexada, a assinatura é a própria logo. Como bloco de texto ela caía na
 // lista do que escrever exatamente como está: o prompt de duas peças reais mandava
 // renderizar "logo da marca anexada", e uma delas saiu com a logo redesenhada.
+// Contato marcado como assinatura é informação da peça e fica, como apoio: em
+// 03/12/2026 o diretor juntou o Instagram à logo, o perfil sumiu do prompt e o
+// gerador inventou outro.
+const CONTATO_NA_ASSINATURA =
+  /@[\w.]{2,}|\b(?:instagram|insta|whatsapp|whats|zap|site|e-?mail|endereço|horário)\b|(?:\d[\s().-]*){8,}|www\.|https?:\/\/|\.com\b/i;
+
 function assinaturaViraLogo(ficha: FichaCriativa): FichaCriativa {
   const assinatura = ficha.textos.find((t) => t.papel === "assinatura");
   if (!assinatura) return ficha;
   return {
     ...ficha,
-    textos: ficha.textos.filter((t) => t.papel !== "assinatura"),
+    textos: ficha.textos
+      .filter((t) => t.papel !== "assinatura" || CONTATO_NA_ASSINATURA.test(t.conteudo))
+      .map((t) => (t.papel === "assinatura" ? { ...t, papel: "apoio" as const } : t)),
     composicao: [ficha.composicao, assinatura.posicao && `The attached logo sits ${assinatura.posicao}.`]
       .filter(Boolean)
       .join(" "),

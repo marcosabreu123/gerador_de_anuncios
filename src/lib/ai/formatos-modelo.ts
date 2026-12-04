@@ -65,9 +65,10 @@ function comSimboloDoInstagram(t: FichaCriativa["textos"][number]): FichaCriativ
 // No story o Instagram cobre o alto com o nome do perfil e a base com a caixa de
 // mensagem. Só a descrição do formato não bastou: no teste de 03/12/2026 o gerador
 // seguiu as posições da ficha e pôs o título a 7% do topo e a logo a 97%. Por isso a
-// margem vai num bloco próprio, colado ao texto, com a altura em número.
+// margem vai num bloco próprio, colado ao texto, com a altura em número. O bloco não
+// cita linha de contato: quando a peça não tinha contato na lista, o gerador inventava um.
 const AREA_SEGURA_DO_STORY =
-  "This is an Instagram story: the app covers the top 15% of the canvas with the profile name and the bottom 15% with the message bar. Every text line, the logo and the contact line sit between 15% and 85% of the canvas height: the first text starts below 15% from the top, and the logo and the last text end above 85% from the top. Only the background, the scene and the products run into those strips and to the edges.";
+  "This is an Instagram story: the app covers the top 15% of the canvas with the profile name and the bottom 15% with the message bar. Every text line and the logo sit between 15% and 85% of the canvas height: the first text starts below 15% from the top, and the logo and the last text end above 85% from the top. Only the background, the scene and the products run into those strips and to the edges.";
 
 function paletaEmLinha(ficha: FichaCriativa): string {
   return ficha.paleta.map((c) => `${c.hex} (${c.nome}, ${c.uso})`).join("; ");
