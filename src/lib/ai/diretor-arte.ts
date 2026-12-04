@@ -349,9 +349,11 @@ export const DESCRICAO_FORMATO: Record<Formato, string> = {
   // No story o Instagram cobre o alto com o nome do perfil e a base com a caixa de
   // mensagem. Em 03/12/2026 duas artes saíram com título, logo e perfil nessas faixas,
   // e o dono pediu a margem para todos os clientes; a Meta recomenda uns 14% livres.
+  // Em 04/12 ele achou 15% grande e pediu o texto mais perto da base e um pouco mais
+  // perto do topo: ficaram 12% no alto e 10% na base.
   // Esta descrição chega ao diretor, ao gerador, ao "Outro formato" e ao "Melhorar".
   "story-9-16":
-    "vertical 9:16 full-screen story (keep every text and the logo out of the top 15% and the bottom 15% of the canvas, where Instagram overlays the profile name and the message bar; the background and the product may still fill those strips)",
+    "vertical 9:16 full-screen story (keep every text and the logo out of the top 12% and the bottom 10% of the canvas, where Instagram overlays the profile name and the message bar; the background and the product may still fill those strips)",
   "feed-4-5": "vertical 4:5 social media feed post",
   "quadrado-1-1": "square 1:1 social media post",
 };
@@ -360,7 +362,7 @@ export const DESCRICAO_FORMATO: Record<Formato, string> = {
 // do formato: no teste de 03/12/2026, só com a descrição, o título saiu a 7% do topo
 // e a logo a 97%. Por isso o diretor escreve a altura de cada texto e da logo.
 const MARGEM_DO_STORY =
-  "MARGEM DO STORY: o Instagram cobre os 15% de cima com o nome do perfil e os 15% de baixo com a caixa de mensagem. Nenhum texto, logo ou contato fica nessas faixas. Na composição e na posição de cada texto e da logo, escreva a altura em porcentagem da arte: o primeiro texto começa abaixo de 15% do topo, e a logo e o último texto terminam acima de 85%. Só o fundo, a cena e o produto vão até as bordas.";
+  "MARGEM DO STORY: o Instagram cobre os 12% de cima com o nome do perfil e os 10% de baixo com a caixa de mensagem. Nenhum texto, logo ou contato fica nessas faixas. Na composição e na posição de cada texto e da logo, escreva a altura em porcentagem da arte: o primeiro texto começa abaixo de 12% do topo, e a logo e o último texto terminam acima de 90%. Só o fundo, a cena e o produto vão até as bordas.";
 
 // Dialeto do gerador em uso. Configurável porque o benchmark pode apontar
 // outro modelo depois — a ficha não muda, só a tradução dela.
