@@ -85,6 +85,16 @@ const LABELS_ENTRADA: Record<TipoEntradaImagem, string> = {
     "a imagem que o operador escolheu como modelo de layout — siga a organização dela: onde ficam o título, o produto, o preço, os blocos de informação e a logo, e o tamanho de cada um; os textos, os preços, as fotos, a marca e a logo dela não entram na arte",
 };
 
+// Foto de gente não é produto: com a ordem de recriar o produto em cena de estúdio, o
+// gerador refazia a pessoa em outra pose (pedido do dono, 04/12/2026). Vai junto de
+// toda imagem que leva o que mostra para a arte, e manda mais que a cena do prompt.
+export const PESSOA_COMO_NA_FOTO =
+  "se alguma pessoa desta imagem for para a arte, ela vai exatamente como está nela: a mesma pose, com cabeça, braços, mãos e pernas na mesma posição, e o mesmo rosto, expressão, cabelo, corpo e roupa — mudam só o tamanho, o lugar, o fundo em volta dela e a luz, que acompanha a da arte, e isso vale mais que qualquer descrição abaixo";
+
+// Os papéis em que a imagem leva o que mostra para a arte. A imagem anexada ao ajuste
+// recebe a regra no próprio rótulo, só quando algo dela entra (ver gerar-peca.ts).
+const LEVA_PESSOA_PARA_A_ARTE = new Set<TipoEntradaImagem>(["produto", "recorte_pedido", "arte_melhorar", "arte_novo_formato"]);
+
 function getClient(): OpenAI {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -161,7 +171,10 @@ async function normalizarImagemEntrada(base64: string): Promise<{ bytes: Buffer;
 // como o Gemini tinha — descrevemos cada anexo em uma frase antes do prompt.
 function construirPromptComImagens(prompt: string, imagens: EntradaImagem[]): string {
   if (imagens.length === 0) return prompt;
-  const descricoes = imagens.map((img, i) => `Imagem anexada ${i + 1} é ${img.rotulo ?? LABELS_ENTRADA[img.tipo]}.`);
+  const descricoes = imagens.map((img, i) => {
+    const papel = img.rotulo ?? LABELS_ENTRADA[img.tipo];
+    return `Imagem anexada ${i + 1} é ${LEVA_PESSOA_PARA_A_ARTE.has(img.tipo) ? `${papel}; ${PESSOA_COMO_NA_FOTO}` : papel}.`;
+  });
   return `${descricoes.join(" ")}\n\n${prompt}`;
 }
 

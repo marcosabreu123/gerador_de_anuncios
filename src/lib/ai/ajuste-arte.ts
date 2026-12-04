@@ -72,6 +72,7 @@ Quando vierem imagens de referência do ajuste:
 - Uma imagem com produto e com texto que o pedido quer vai como "recorte", e o texto entra escrito na "mudanca".
 - Na "mudanca", chame cada imagem que vai para o gerador pelo nome com que ela chega, como "imagem de referência 1 do ajuste", e diga o que vem dela: "os três copos de açaí da imagem de referência 1 do ajuste".
 - Produto, pessoa ou objeto trazido de uma referência mantém a forma, as cores, a quantidade e os detalhes que tem nela, no tamanho e na luz da arte.
+- Pessoa trazida de uma referência vai na pose da foto, com cabeça, braços, mãos e pernas na mesma posição, e com o mesmo rosto, cabelo, corpo e roupa. A mudança diz onde ela entra e o tamanho, e não descreve outra pose, gesto ou ação para ela.
 - Sem imagens de referência, "referencias" é [].`;
 
 // O nome com que cada imagem anexada ao ajuste chega ao gerador e a quem escreve a

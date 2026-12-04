@@ -210,6 +210,8 @@ Nunca invente informação que o briefing não deu: não crie desconto, prazo, s
 
 Quando houver foto do produto anexada, ela é referência do PRODUTO, não da composição. Extraia dela forma, cor, material, rótulo e proporção; descarte o ambiente, a mesa, a luz fraca e o enquadramento casual. Recrie o produto como hero shot de estúdio dentro da cena que você desenhou.
 
+Pessoa de foto anexada, como a dona, a profissional, uma modelo ou um cliente, não é recriada como o produto: ela entra exatamente como está na foto, com a mesma pose, a cabeça, os braços, as mãos e as pernas na mesma posição, e o mesmo rosto, expressão, cabelo, corpo e roupa. Não escreva para ela outra pose, gesto, ação, ângulo de câmera ou roupa. A cena, a luz e a composição se montam em volta da pose que a foto tem, e isso vale mais que a rota da peça e que o padrão do segmento. Na ficha, diga só onde ela fica e o tamanho dela, como "the person from the attached photo, exactly as photographed".
+
 Quando houver logo anexada, ela entra como assinatura, reproduzida fielmente, pequena e discreta, e o nome da empresa não entra sozinho como bloco de texto: a logo já assina a peça, e o texto solto faz o gerador redesenhar a logo. Frase do pedido que cita a empresa, como "peça no Pedidos 10", é mensagem da peça e entra inteira. A logo nunca é o produto anunciado, e o nome da empresa nunca vira o produto: uma peça da "Burger do Zé" anuncia o hambúrguer, não a palavra.
 
 Quando houver imagem de referência, extraia dela paleta, clima e nível de sofisticação. Nunca copie o texto, a marca ou o logotipo de terceiros que apareçam nela.`;
@@ -607,6 +609,12 @@ function materiaisEmTexto(ctx: ContextoPeca): string {
       produtosDasImagens
         ? "MATERIAIS: os produtos vêm das imagens do pedido, descritas abaixo."
         : "MATERIAIS: não há foto do produto. Componha o produto do zero, no tipo de imagem da peça: com realismo fotográfico na foto, desenhado na ilustração.",
+    );
+  }
+  // O diretor não vê as fotos do cadastro: a regra vale para o que estiver nelas.
+  if (fotos > 0 || recortes.length > 0 || produtosDasImagens) {
+    linhas.push(
+      "Pessoa que aparecer numa foto, num recorte ou numa imagem do pedido que vai para o gerador entra na pose em que está, como manda a regra de pessoa de foto anexada.",
     );
   }
   if (ctx.temLogotipo) {

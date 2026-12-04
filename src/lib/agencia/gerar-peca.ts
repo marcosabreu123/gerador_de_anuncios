@@ -18,7 +18,7 @@ import {
 import { dimensoesDaEntrada, imagemDePe, lerArte, recortarDaArte, type LeituraDaArte } from "@/lib/ai/ler-arte";
 import { lerImagensDoPedido } from "@/lib/ai/ler-imagens-pedido";
 import { bytesParaLeitura, imagemParaLeitura, leituraParaDiretor } from "@/lib/ai/ler-referencias";
-import { gerarVariacoes, type EntradaImagem } from "@/lib/ai/openai-image";
+import { PESSOA_COMO_NA_FOTO, gerarVariacoes, type EntradaImagem } from "@/lib/ai/openai-image";
 import { precosComCentavos } from "@/lib/ai/precos";
 import { QR_NO_PROMPT } from "@/lib/ai/qr-code";
 import { IMAGE_MODEL, TAMANHO_POR_FORMATO, qualidadeParaEtapa } from "@/lib/ai/models";
@@ -133,7 +133,7 @@ async function soOQueOAjusteUsa(entradas: EntradaImagem[], usos: UsoDaReferencia
             imagem,
             r,
             "referencia_ajuste",
-            `${uso.recortes.length > 1 ? `o recorte ${j + 1} de ${uso.recortes.length}` : "um recorte"} da ${nome}, anexada pelo operador, e não a arte a ser editada — mostra ${r.mostra}: reproduza com a mesma forma, cores, detalhes e quantidade, no tamanho, no lugar e na luz que a ordem abaixo indicar; o fundo de onde ele saiu não entra`,
+            `${uso.recortes.length > 1 ? `o recorte ${j + 1} de ${uso.recortes.length}` : "um recorte"} da ${nome}, anexada pelo operador, e não a arte a ser editada — mostra ${r.mostra}: reproduza com a mesma forma, cores, detalhes e quantidade, no tamanho, no lugar e na luz que a ordem abaixo indicar; o fundo de onde ele saiu não entra; ${PESSOA_COMO_NA_FOTO}`,
           ),
         ),
       );
@@ -150,7 +150,7 @@ async function soOQueOAjusteUsa(entradas: EntradaImagem[], usos: UsoDaReferencia
       rotulo:
         uso.vai === "inteira" && uso.layout
           ? `a ${nome}, anexada pelo operador, e não a arte a ser editada — o pedido usa o layout dela, como a ordem abaixo descreve; texto, preço, marca e logo dela não entram na arte se a ordem não pedir`
-          : `a ${nome}, anexada pelo operador, e não a arte a ser editada — dela entra só ${uso.usar || "o que a ordem abaixo indicar"}; o fundo, a composição, os textos, a marca e a logo dela ficam de fora`,
+          : `a ${nome}, anexada pelo operador, e não a arte a ser editada — dela entra só ${uso.usar || "o que a ordem abaixo indicar"}; o fundo, a composição, os textos, a marca e a logo dela ficam de fora; ${PESSOA_COMO_NA_FOTO}`,
     });
   }
   entradas.splice(0, entradas.length, ...entradas.filter((e) => e.tipo !== "referencia_ajuste"), ...novas);
