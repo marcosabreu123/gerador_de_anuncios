@@ -71,9 +71,11 @@ function comSimboloDoInstagram(t: FichaCriativa["textos"][number]): FichaCriativ
 // dizia "bottom safe area", e o gerador leu como a faixa de baixo. Por isso o bloco diz
 // o que é a área segura, mira dentro dela e lê alto e baixo dentro dela.
 // Em 04/12/2026 o dono achou a margem grande: as faixas passaram de 15% para 12% no
-// alto e 10% na base, e a mira foi para 14% do topo e 12% da base.
+// alto e 10% na base, e a mira foi para 14% do topo e 12% da base. No mesmo dia, vendo
+// a arte encaixada, ele pediu 30% a menos: 8% no alto e 7% na base, com a mira a 10% do
+// topo e a 9% da base.
 const AREA_SEGURA_DO_STORY =
-  "This is an Instagram story: the app covers the top 12% of the canvas with the profile name and the bottom 10% with the message bar, so those two strips hold only background, scene or product, never a letter, an icon or the logo. The safe area is the band between 12% and 90% of the canvas height, and every text line and the logo sit inside it: the first text line starts about 14% of the height down from the top edge, and the logo and the last text line end about 12% of the height up from the bottom edge. Wherever this prompt places a text or the logo at the top, at the bottom or in a safe area, it means the top or the bottom of this band, never the strips or the edges of the canvas. Only the background, the scene and the products run into those strips and to the edges.";
+  "This is an Instagram story: the app covers the top 8% of the canvas with the profile name and the bottom 7% with the message bar, so those two strips hold only background, scene or product, never a letter, an icon or the logo. The safe area is the band between 8% and 93% of the canvas height, and every text line and the logo sit inside it: the first text line starts about 10% of the height down from the top edge, and the logo and the last text line end about 9% of the height up from the bottom edge. Wherever this prompt places a text or the logo at the top, at the bottom or in a safe area, it means the top or the bottom of this band, never the strips or the edges of the canvas. Only the background, the scene and the products run into those strips and to the edges.";
 
 function paletaEmLinha(ficha: FichaCriativa): string {
   return ficha.paleta.map((c) => `${c.hex} (${c.nome}, ${c.uso})`).join("; ");
