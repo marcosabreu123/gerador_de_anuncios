@@ -351,10 +351,16 @@ export const DESCRICAO_FORMATO: Record<Formato, string> = {
   // e o dono pediu a margem para todos os clientes; a Meta recomenda uns 14% livres.
   // Esta descrição chega ao diretor, ao gerador, ao "Outro formato" e ao "Melhorar".
   "story-9-16":
-    "vertical 9:16 full-screen story (keep every text and the logo out of the top 14% and the bottom 14% of the canvas, where Instagram overlays the profile name and the message bar; the background and the product may still fill those strips)",
+    "vertical 9:16 full-screen story (keep every text and the logo out of the top 15% and the bottom 15% of the canvas, where Instagram overlays the profile name and the message bar; the background and the product may still fill those strips)",
   "feed-4-5": "vertical 4:5 social media feed post",
   "quadrado-1-1": "square 1:1 social media post",
 };
+
+// A ficha diz onde fica cada texto, e o gerador segue essa posição mais que a regra
+// do formato: no teste de 03/12/2026, só com a descrição, o título saiu a 7% do topo
+// e a logo a 97%. Por isso o diretor escreve a altura de cada texto e da logo.
+const MARGEM_DO_STORY =
+  "MARGEM DO STORY: o Instagram cobre os 15% de cima com o nome do perfil e os 15% de baixo com a caixa de mensagem. Nenhum texto, logo ou contato fica nessas faixas. Na composição e na posição de cada texto e da logo, escreva a altura em porcentagem da arte: o primeiro texto começa abaixo de 15% do topo, e a logo e o último texto terminam acima de 85%. Só o fundo, a cena e o produto vão até as bordas.";
 
 // Dialeto do gerador em uso. Configurável porque o benchmark pode apontar
 // outro modelo depois — a ficha não muda, só a tradução dela.
@@ -697,6 +703,7 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
       : null,
     ctx.contatos?.trim() ? `CONTATOS CADASTRADOS (entram na peça só se o pedido ou uma regra da marca exigir, copiados exatamente):\n${ctx.contatos.trim()}` : null,
     `FORMATO: ${DESCRICAO_FORMATO[ctx.formato]}`,
+    ctx.formato === "story-9-16" ? MARGEM_DO_STORY : null,
     materiaisEmTexto(ctx),
     ctx.arteAntiga ? arteAntigaEmTexto(ctx.arteAntiga, ctx.operadorEscreveu ?? true) : null,
     ctx.imagensDoPedido?.length ? imagensDoPedidoEmTexto(ctx.imagensDoPedido) : null,
@@ -739,7 +746,9 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
   const ficha = comLogosParceiros(ctx.temLogotipo ? assinaturaViraLogo(bruta) : bruta, ctx.logosParceiros ?? []);
 
   return {
-    prompt: fichaParaPrompt(ficha, dialetoAtual(), DESCRICAO_FORMATO[ctx.formato]),
+    prompt: fichaParaPrompt(ficha, dialetoAtual(), DESCRICAO_FORMATO[ctx.formato], {
+      areaSegura: ctx.formato === "story-9-16",
+    }),
     ficha,
     uso: completion.usage
       ? {
