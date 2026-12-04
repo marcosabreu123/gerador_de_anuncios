@@ -67,8 +67,11 @@ function comSimboloDoInstagram(t: FichaCriativa["textos"][number]): FichaCriativ
 // seguiu as posições da ficha e pôs o título a 7% do topo e a logo a 97%. Por isso a
 // margem vai num bloco próprio, colado ao texto, com a altura em número. O bloco não
 // cita linha de contato: quando a peça não tinha contato na lista, o gerador inventava um.
+// Mesmo com o bloco, o gerador pôs o título a 9% e a logo entre 87% e 96%: a ficha
+// dizia "bottom safe area", e o gerador leu como a faixa de baixo. Por isso o bloco diz
+// o que é a área segura, mira em um quinto da altura e lê alto e baixo dentro dela.
 const AREA_SEGURA_DO_STORY =
-  "This is an Instagram story: the app covers the top 15% of the canvas with the profile name and the bottom 15% with the message bar. Every text line and the logo sit between 15% and 85% of the canvas height: the first text starts below 15% from the top, and the logo and the last text end above 85% from the top. Only the background, the scene and the products run into those strips and to the edges.";
+  "This is an Instagram story: the app covers the top 15% of the canvas with the profile name and the bottom 15% with the message bar, so those two strips hold only background, scene or product, never a letter, an icon or the logo. The safe area is the central band between 15% and 85% of the canvas height, and every text line and the logo sit inside it: the first text line starts about one fifth of the height down from the top edge, and the logo and the last text line end about one fifth of the height up from the bottom edge. Wherever this prompt places a text or the logo at the top, at the bottom or in a safe area, it means the top or the bottom of this central band, never the strips or the edges of the canvas. Only the background, the scene and the products run into those strips and to the edges.";
 
 function paletaEmLinha(ficha: FichaCriativa): string {
   return ficha.paleta.map((c) => `${c.hex} (${c.nome}, ${c.uso})`).join("; ");
