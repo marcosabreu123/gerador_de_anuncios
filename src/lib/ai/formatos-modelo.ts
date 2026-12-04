@@ -42,6 +42,26 @@ function linhaDeTexto(t: FichaCriativa["textos"][number]): string {
   return `- ${partes.join(" — ")}`;
 }
 
+// O Instagram sai com o símbolo antes do perfil, nunca com a palavra: pedido do dono
+// em 03/12/2026, para todos os clientes. O contato chega como "Instagram: perfil" do
+// cadastro, do briefing ou do diretor, e o gerador escrevia a palavra na arte.
+// Só vira símbolo a palavra seguida de dois-pontos ou de @: "siga no Instagram" e
+// "instagram.com/..." ficam como estão.
+const INSTAGRAM_COM_NOME = /\b(?:instagram|insta)\b\s*(?::\s*|\s+(?=@))(@?[A-Za-z0-9._]+)/gi;
+const PERFIL_SOLTO = /(^|\s)(@[A-Za-z0-9._]+)/;
+
+function comSimboloDoInstagram(t: FichaCriativa["textos"][number]): FichaCriativa["textos"][number] {
+  const comNome = [...t.conteudo.matchAll(INSTAGRAM_COM_NOME)];
+  const perfil = (comNome.at(-1)?.[1] ?? t.conteudo.match(PERFIL_SOLTO)?.[2])?.replace(/\.+$/, "");
+  if (!perfil) return t;
+  const simbolo = `the Instagram logo glyph (rounded-square camera outline with a circle and a small dot) drawn right before "${perfil}", in the same color as the text, never the word "Instagram"`;
+  return {
+    ...t,
+    conteudo: t.conteudo.replace(INSTAGRAM_COM_NOME, "$1"),
+    tratamento: t.tratamento ? `${t.tratamento}; ${simbolo}` : simbolo,
+  };
+}
+
 function paletaEmLinha(ficha: FichaCriativa): string {
   return ficha.paleta.map((c) => `${c.hex} (${c.nome}, ${c.uso})`).join("; ");
 }
@@ -230,17 +250,18 @@ export function fichaParaPrompt(
   dialeto: DialetoModelo,
   formatoDescricao: string,
 ): string {
+  const pronta = { ...ficha, textos: ficha.textos.map(comSimboloDoInstagram) };
   switch (dialeto) {
     case "flux":
-      return paraFlux(ficha, formatoDescricao);
+      return paraFlux(pronta, formatoDescricao);
     case "gemini":
-      return paraGemini(ficha, formatoDescricao);
+      return paraGemini(pronta, formatoDescricao);
     case "ideogram":
-      return paraIdeogram(ficha, formatoDescricao);
+      return paraIdeogram(pronta, formatoDescricao);
     case "gpt-image":
     case "generico":
     default:
-      return paraGptImage(ficha, formatoDescricao);
+      return paraGptImage(pronta, formatoDescricao);
   }
 }
 
