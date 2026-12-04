@@ -54,6 +54,9 @@ function regraDeTexto(ficha: FichaCriativa): string {
     "Render every text string EXACTLY as written, character for character, including currency symbols, commas and accents.",
     "Do not translate, rephrase, reformat or add any text. No extra words, no invented background text, no watermark.",
     "Keep every word whole — never break a word across lines, and never let an object cover part of a letter.",
+    // Uma lista de 9 especificações numa coluna estreita saiu com a letra espremida,
+    // de outra largura que a do título, e foi isso que não casou com a arte.
+    "Supporting text, lists and contact lines keep the typeface's normal width: never condense or squeeze the letters to fit; give a long list more room or a slightly smaller size instead.",
     ...(ficha.textos.some(ehPreco) ? [REGRA_DE_PRECO] : []),
   ].join(" ");
 }

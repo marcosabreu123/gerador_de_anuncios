@@ -101,11 +101,17 @@ O produto nunca pode parecer recortado e colado. Ele divide a mesma luz, a mesma
 // Vale para toda peça, de marca ou de evento.
 const TEXTO_INTEIRO = `Texto curto e inteiro. Palavra nunca quebra no meio, e nenhum objeto da cena cobre parte de uma letra: "HOJE" com o pé do E tapado vira "HOJF". Preço é elemento gráfico: trabalhe o tamanho relativo entre o símbolo da moeda, os inteiros e os centavos, sempre na mesma linha de base. Todo preço sai com os centavos, como "R$ 14,00". Nunca peça centavos elevados ou sobrescritos: é o que faz o gerador de imagem duplicar a vírgula.`;
 
+// Sem ordem de onde vem a letra, o exemplo "condensada pesada para urgência comercial"
+// virou o padrão: em 03/12/2026, 40 de 45 fichas pediram título condensado, de
+// açougue a faculdade. Só o cliente com a forma da letra no cadastro saía diferente.
 const TIPOGRAFIA = `## Tipografia
-No máximo duas famílias. Hierarquia se faz com peso, tamanho e espaçamento, não com variedade de fontes.
+A letra vem do estilo de letra da marca. Quando a marca não diz a forma, ela vem da letra do segmento: escolha a opção que combina com o produto e o público desta peça. Nenhuma forma é padrão, e letra condensada só entra quando a marca ou o segmento pedem. Dentro da forma escolhida, a fonte muda de uma peça para outra.
 
-Headline: escolha deliberada, nunca o padrão. Sans-serif condensada pesada para urgência comercial, serif alta para sofisticação, geométrica espaçada para tecnologia e arquitetura, humanista para confiança e saúde.
-Secundária: sans-serif regular e legível, sempre.
+Uma família por peça. Título, apoio, lista, preço e contato saem dela, e a hierarquia vem do peso, do tamanho, da caixa e do espaçamento. Quando a letra do título é de exibição, como serifada de alto contraste, slab, cursiva ou condensada em caixa alta, o resto sai numa sans-serif simples que combine com ela, e são duas famílias no máximo.
+
+Apoio, lista e contato saem na largura normal da letra, nunca condensados nem estreitos. Lista longa ganha mais área ou letra um pouco menor, e nunca letra espremida.
+
+Na ficha, descreva a letra pelo desenho, porque o gerador de imagem só separa uma letra da outra pela forma descrita: largura, peso, tipo de serifa ou de ponta, formato de letras como o "o" e o "a", caixa e espaçamento. Escrita só como "bold sans-serif", ela sai sempre igual.
 
 ${TEXTO_INTEIRO}
 
@@ -221,7 +227,7 @@ Responda SOMENTE com um objeto JSON válido, sem comentário, sem markdown e sem
   "composicao": "o layout: grid, ponto focal, onde cada massa visual fica, em inglês",
   "camera": { "enquadramento": "em inglês", "lente": "ex: 85mm", "profundidade": "ex: f/2.8, shallow" },
   "textos": [{ "papel": "headline|subheadline|preco|cta|assinatura|apoio", "conteudo": "o texto literal, no idioma original", "posicao": "onde fica, em inglês", "tratamento": "tamanho, peso, cor em hex, em inglês" }],
-  "tipografia": { "headline": "a família e o caráter, em inglês", "secundaria": "em inglês" },
+  "tipografia": { "headline": "a letra do título descrita pelo desenho (largura, peso, serifa ou ponta, formato das letras, caixa e espaçamento), em inglês", "secundaria": "a letra do resto: a mesma família em peso regular e largura normal, ou a sans-serif simples que acompanha a letra de exibição do título, em inglês" },
   "acabamento": "o nível de produção e o acabamento final, em inglês",
   "evitar": ["o que esta peça não deve ter, em inglês"]
 }

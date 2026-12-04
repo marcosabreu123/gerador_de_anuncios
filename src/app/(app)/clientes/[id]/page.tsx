@@ -245,7 +245,7 @@ export default async function ClientePage({
             <input name="cores_secundarias" defaultValue={brandKit?.cores_secundarias ?? ""} className="input" />
           </Campo>
           <Campo rotulo="Tipografia">
-            <input name="tipografia" defaultValue={brandKit?.tipografia ?? ""} className="input" placeholder="Ex: letra pesada e comercial" />
+            <input name="tipografia" defaultValue={brandKit?.tipografia ?? ""} className="input" placeholder="A forma da letra: geométrica, condensada, serifada, slab..." />
           </Campo>
           <Campo rotulo="Tom de voz">
             <input name="tom_de_voz" defaultValue={brandKit?.tom_de_voz ?? ""} className="input" placeholder="Ex: descontraído e direto" />
