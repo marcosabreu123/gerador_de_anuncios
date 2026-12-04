@@ -346,7 +346,12 @@ export function normalizarFicha(bruto: unknown): FichaCriativa | null {
 // ---------------------------------------------------------------------------
 
 export const DESCRICAO_FORMATO: Record<Formato, string> = {
-  "story-9-16": "vertical 9:16 full-screen story",
+  // No story o Instagram cobre o alto com o nome do perfil e a base com a caixa de
+  // mensagem. Em 03/12/2026 duas artes saíram com título, logo e perfil nessas faixas,
+  // e o dono pediu a margem para todos os clientes; a Meta recomenda uns 14% livres.
+  // Esta descrição chega ao diretor, ao gerador, ao "Outro formato" e ao "Melhorar".
+  "story-9-16":
+    "vertical 9:16 full-screen story (keep every text and the logo out of the top 14% and the bottom 14% of the canvas, where Instagram overlays the profile name and the message bar; the background and the product may still fill those strips)",
   "feed-4-5": "vertical 4:5 social media feed post",
   "quadrado-1-1": "square 1:1 social media post",
 };
