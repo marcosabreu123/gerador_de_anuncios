@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { FilaJob, TipoJob } from "./types";
+import type { FichaGuardada, FilaJob, TipoJob } from "./types";
 
 // Fila de jobs em tabela, processada por um worker acionado por cron.
 //
@@ -17,12 +17,14 @@ export async function enfileirar(
   tipo: TipoJob,
   referenciaId: string,
   payload?: Record<string, unknown>,
+  opcoes: { maxTentativas?: number } = {},
 ): Promise<void> {
   const supabase = createAdminClient();
   const { error } = await supabase.from("fila_jobs").insert({
     tipo,
     referencia_id: referenciaId,
     payload: payload ?? null,
+    ...(opcoes.maxTentativas ? { max_tentativas: opcoes.maxTentativas } : {}),
   });
   if (error) {
     console.error("[fila] falha ao enfileirar:", error);
@@ -31,12 +33,14 @@ export async function enfileirar(
 }
 
 // Job ainda por fazer ou em curso para esta peça. Pedido repetido não pode pôr
-// outro: os dois rodariam e pagariam a imagem duas vezes.
+// outro: os dois rodariam e pagariam a imagem duas vezes. A conferência da arte
+// não conta: ela não impede um ajuste.
 export async function temJobAberto(referenciaId: string): Promise<boolean> {
   const { data, error } = await createAdminClient()
     .from("fila_jobs")
     .select("id")
     .eq("referencia_id", referenciaId)
+    .eq("tipo", "gerar_peca")
     .in("status", ["pendente", "processando"])
     .limit(1);
   if (error) throw new Error("Não consegui consultar a fila.");
@@ -88,9 +92,12 @@ export async function concluirJob(id: string): Promise<void> {
 // Falha com retry. Volta para "pendente" enquanto houver tentativa sobrando,
 // com espera crescente — uma instabilidade momentânea da OpenAI não deve
 // queimar a peça de um cliente pagante.
-export async function falharJob(job: FilaJob, erro: string): Promise<void> {
+//
+// `definitivo` encerra antes das tentativas acabarem: saldo zerado e recusa do
+// filtro de conteúdo dariam o mesmo erro nas próximas (ver erros-openai.ts).
+export async function falharJob(job: FilaJob, erro: string, opcoes: { definitivo?: boolean } = {}): Promise<void> {
   const supabase = createAdminClient();
-  const esgotou = job.tentativas >= job.max_tentativas;
+  const esgotou = opcoes.definitivo === true || job.tentativas >= job.max_tentativas;
 
   if (esgotou) {
     await supabase
@@ -109,6 +116,45 @@ export async function falharJob(job: FilaJob, erro: string): Promise<void> {
       agendado_para: new Date(Date.now() + esperaMs).toISOString(),
     })
     .eq("id", job.id);
+}
+
+// A ficha saiu, mas não sobrou tempo para a imagem nesta função: o job volta para a
+// fila na hora, sem contar tentativa, e a passada seguinte faz só a imagem, com a
+// ficha guardada (ver guardarFichaNoJob). Não entra em laço: com a ficha guardada,
+// gerarPeca sempre tenta a imagem.
+export async function adiarJob(job: FilaJob): Promise<void> {
+  await createAdminClient()
+    .from("fila_jobs")
+    .update({
+      status: "pendente",
+      tentativas: Math.max(0, job.tentativas - 1),
+      agendado_para: new Date().toISOString(),
+      erro: null,
+    })
+    .eq("id", job.id)
+    .eq("status", "processando");
+}
+
+export function fichaDoJob(job: FilaJob): FichaGuardada | undefined {
+  const ficha = (job.payload as { ficha?: FichaGuardada } | null)?.ficha;
+  return ficha && typeof ficha === "object" ? ficha : undefined;
+}
+
+// Guarda no job o que já está pronto antes da imagem. Nunca lança: perder a ficha
+// só custa refazê-la na próxima tentativa.
+export async function guardarFichaNoJob(jobId: string, ficha: FichaGuardada): Promise<void> {
+  try {
+    const supabase = createAdminClient();
+    const { data } = await supabase.from("fila_jobs").select("payload").eq("id", jobId).maybeSingle();
+    const payload = (data?.payload ?? {}) as Record<string, unknown>;
+    const { error } = await supabase
+      .from("fila_jobs")
+      .update({ payload: { ...payload, ficha } })
+      .eq("id", jobId);
+    if (error) console.error("[fila] a ficha não foi guardada:", error.message);
+  } catch (e) {
+    console.error("[fila] a ficha não foi guardada:", e);
+  }
 }
 
 // Jobs travados em "processando" (ex.: a function morreu no meio). Sem isso

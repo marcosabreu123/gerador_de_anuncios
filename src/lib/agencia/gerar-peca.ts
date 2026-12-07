@@ -24,8 +24,9 @@ import { QR_NO_PROMPT } from "@/lib/ai/qr-code";
 import { IMAGE_MODEL, TAMANHO_POR_FORMATO, qualidadeParaEtapa } from "@/lib/ai/models";
 import { formatoMaisProximo, formatoPedidoExplicitamente } from "@/lib/image-dimensions";
 import { dividirRoteiro, outrasLaminas } from "./carrossel";
+import { semSaldo } from "@/lib/ai/erros-openai";
 import { custoDaFalha, custoImagemPorUso, custoImagemUSD, custoTextoUSD, registrarGeracao } from "./custo";
-import { enfileirar } from "./fila";
+import { enfileirar, guardarFichaNoJob } from "./fila";
 import { arteDoBriefing, fotosDoBriefing, imagensDoBriefing } from "./imagens-pedido";
 import { citaOParceiro, logosParceirosCitados, mesmoNome, nomePrincipal } from "./logo-parceiro";
 import { orientacaoDoObjetivo, textosObrigatoriosEmTexto } from "./objetivos";
@@ -37,6 +38,7 @@ import {
   type BriefingPecaManual,
   type Cliente,
   type EtapaCusto,
+  type FichaGuardada,
   type ImagemDoPedido,
   type Referencia,
   type VersaoPeca,
@@ -51,6 +53,39 @@ import type { Formato } from "@/lib/types";
 // arte é construída.
 
 const BUCKET = process.env.NEXT_PUBLIC_SUPABASE_BUCKET ?? "produtos";
+
+// Tempo da função do worker (ver /api/fila/processar). Em 07/12/2026 a ficha de uma
+// peça levou 99 s (o diretor estourou duas vezes e o montador de reserva veio depois),
+// a imagem não coube nos 120 s, e a peça falhou nas três tentativas depois de 10 min.
+//
+// Depois da imagem ainda vêm o QR, o Storage e o banco: uns 5 s, com folga.
+const FOLGA_DEPOIS_DA_IMAGEM_MS = 12_000;
+// A imagem leva de 28 a 35 s (66 gerações de 02 a 07/12/2026). Com menos que isto
+// sobrando depois da ficha, ela sai na passada seguinte da fila, com a ficha guardada.
+const MINIMO_PARA_A_IMAGEM_MS = 50_000;
+// O montador de reserva espera até 25 s: o diretor termina antes, para ele caber.
+const TEMPO_DO_MONTADOR_DE_RESERVA_MS = 30_000;
+// O limite do cliente da imagem (ver openai-image.ts).
+const TEMPO_MAXIMO_DA_IMAGEM_MS = 85_000;
+const TEMPO_MINIMO_DA_IMAGEM_MS = 30_000;
+
+// A ficha saiu e ficou guardada no job, mas a imagem não cabe no tempo que sobra nesta
+// função: o worker devolve o job à fila sem contar tentativa (ver adiarJob).
+export class ImagemFicaParaDepois extends Error {
+  constructor() {
+    super("A imagem sai na próxima passada da fila.");
+    this.name = "ImagemFicaParaDepois";
+  }
+}
+
+export interface OpcoesGerarPeca {
+  // O job da fila em curso: a ficha fica guardada nele.
+  jobId?: string;
+  // O que uma passada anterior deste mesmo job deixou pronto.
+  ficha?: FichaGuardada;
+  // Hora (em Date.now()) em que a função do worker precisa ter terminado tudo.
+  prazoFinalMs?: number;
+}
 
 async function baixarComoEntrada(
   url: string,
@@ -358,18 +393,24 @@ async function lerArteAntiga(
   entradas: EntradaImagem[],
   ids: { pecaId: string; pedidoId: string; clienteId: string },
   etapa: EtapaCusto,
+  // A leitura que uma passada anterior do mesmo job já fez e pagou.
+  guardada?: LeituraDaArte,
 ): Promise<{ leitura: LeituraDaArte; recortes: string[] }> {
-  const inicio = Date.now();
-  const { leitura, uso } = await lerArte(arte);
-  await registrarGeracao({
-    tipo: "texto",
-    etapa,
-    modelo: uso.modelo,
-    custoUsd: custoTextoUSD(uso.modelo, uso.entrada, uso.saida),
-    usageRaw: { entrada: uso.entrada, saida: uso.saida, estimado: false },
-    duracaoMs: Date.now() - inicio,
-    ...ids,
-  });
+  let leitura = guardada;
+  if (!leitura) {
+    const inicio = Date.now();
+    const lida = await lerArte(arte);
+    leitura = lida.leitura;
+    await registrarGeracao({
+      tipo: "texto",
+      etapa,
+      modelo: lida.uso.modelo,
+      custoUsd: custoTextoUSD(lida.uso.modelo, lida.uso.entrada, lida.uso.saida),
+      usageRaw: { entrada: lida.uso.entrada, saida: lida.uso.saida, estimado: false },
+      duracaoMs: Date.now() - inicio,
+      ...ids,
+    });
+  }
 
   const recortes: string[] = [];
   if (!entradas.some((e) => e.tipo === "produto")) {
@@ -452,9 +493,13 @@ export interface ResultadoGeracaoPeca {
   // Lâminas do carrossel que entraram na fila porque esta capa ficou pronta. O
   // worker dispara uma invocação para cada, e elas saem juntas.
   liberadas: number;
+  // A conferência dos textos entrou na fila (ver conferir-peca.ts).
+  conferencia: boolean;
 }
 
-export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
+export async function gerarPeca(pecaId: string, opcoes: OpcoesGerarPeca = {}): Promise<ResultadoGeracaoPeca> {
+  const { jobId, prazoFinalMs } = opcoes;
+  const ficha = jobId ? opcoes.ficha : undefined;
   const supabase = createAdminClient();
 
   const { data: peca } = await supabase.from("pecas").select("*").eq("id", pecaId).maybeSingle();
@@ -571,9 +616,13 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     base = { ...base, tipo: mudandoFormato ? "arte_novo_formato" : ajustando ? "base" : "arte_melhorar" };
     if (novaVersao) {
       const arte = await imagemDePe(base);
-      const lida = await lerArteAntiga(arte, entradas, ids, etapa);
+      const lida = await lerArteAntiga(arte, entradas, ids, etapa, ficha?.arteAntiga);
       arteAntiga = lida.leitura;
       recortesDaArte = lida.recortes;
+      // Se a ficha estourar o tempo, a próxima tentativa não paga a leitura de novo.
+      if (jobId && !ficha?.arteAntiga) {
+        await guardarFichaNoJob(jobId, { arteAntiga, criadaEm: new Date().toISOString() });
+      }
       await parceirosDaArteAntiga(arte, arteAntiga, referencias, entradas, parceiros);
     } else {
       // A arte-base vai na frente: é a referência principal da geração.
@@ -592,9 +641,19 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   const briefing = pedidoManualParaBriefing(manual, cliente as Cliente, (brandKit as BrandKit) ?? null, anexos);
   const arteDoAjuste = entradas.find((e) => e.tipo === "base");
 
-  // 1) Prompt (custo de texto)
+  // 1) Prompt (custo de texto). Com a ficha guardada por uma passada anterior deste job,
+  // ela vale como está: só as imagens do ajuste são recortadas de novo, que é de graça.
   const inicioPrompt = Date.now();
-  const { prompts, uso } = mudandoFormato
+  const fichaPronta = ficha?.prompt ? ficha : undefined;
+  if (fichaPronta && arteDoAjuste) await soOQueOAjusteUsa(entradas, fichaPronta.usosDoAjuste);
+  let usosDoAjuste: UsoDaReferencia[] | undefined;
+  const {
+    prompts,
+    uso,
+    reserva,
+  }: { prompts: string[]; uso?: { modelo: string; entrada: number; saida: number }; reserva?: boolean } = fichaPronta
+    ? { prompts: [fichaPronta.prompt!], reserva: fichaPronta.reserva }
+    : mudandoFormato
     ? { prompts: [promptNovoFormato(formato, manual.instrucaoAjuste!)], uso: undefined }
     : arteDoAjuste
       ? await montarOrdemDeAjuste(
@@ -602,6 +661,7 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
           manual.instrucaoAjuste!,
           entradas.filter((e) => e.tipo === "referencia_ajuste"),
         ).then(async (r) => {
+          usosDoAjuste = r.referencias;
           await soOQueOAjusteUsa(entradas, r.referencias);
           return { prompts: [r.prompt], uso: r.uso };
         })
@@ -640,10 +700,12 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
                   capa: capaParaDiretor,
                 }
               : undefined,
+            prazo: prazoFinalMs === undefined ? undefined : prazoFinalMs - TEMPO_DO_MONTADOR_DE_RESERVA_MS,
           });
 
-  // O novo formato não chama modelo de texto, então não há custo a registrar.
-  if (!mudandoFormato) {
+  // O novo formato não chama modelo de texto, então não há custo a registrar. A ficha
+  // guardada já foi registrada na passada que a fez.
+  if (!mudandoFormato && !fichaPronta) {
     // Tokens reais quando a chamada respondeu; a estimativa só entra quando o
     // prompt veio do fallback determinístico (sem chamada, logo sem custo real).
     const modeloTexto = uso?.modelo ?? "gpt-5.4";
@@ -654,11 +716,27 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
       custoUsd: uso
         ? custoTextoUSD(modeloTexto, uso.entrada, uso.saida)
         : custoTextoUSD(modeloTexto, 3000, 1200),
-      usageRaw: uso ? { entrada: uso.entrada, saida: uso.saida, estimado: false } : { estimado: true },
+      usageRaw: {
+        ...(uso ? { entrada: uso.entrada, saida: uso.saida, estimado: false } : { estimado: true }),
+        // O diretor de arte falhou e o prompt veio do montador de reserva.
+        ...(reserva ? { reserva: true } : {}),
+      },
       duracaoMs: Date.now() - inicioPrompt,
       pecaId: peca.id,
       pedidoId: peca.pedido_id,
       clienteId: peca.cliente_id,
+    });
+  }
+
+  // A ficha fica no job antes da imagem: se a imagem ficar para a passada seguinte ou
+  // falhar, a próxima tentativa não refaz nem paga o texto.
+  if (jobId && !fichaPronta) {
+    await guardarFichaNoJob(jobId, {
+      prompt: prompts[0],
+      ...(usosDoAjuste ? { usosDoAjuste } : {}),
+      ...(arteAntiga ? { arteAntiga } : {}),
+      ...(reserva ? { reserva } : {}),
+      criadaEm: new Date().toISOString(),
     });
   }
 
@@ -667,6 +745,15 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
   // texto (ver precos.ts). Com o QR original em mãos, o desenho do gerador precisa
   // sair limpo para ser achado e coberto (ver qr-code.ts).
   const qr = await qrPromessa;
+
+  // O tempo que sobra nesta função. Pouco para a imagem: ela sai na passada seguinte,
+  // que começa na hora. Com a ficha guardada a imagem é tentada sempre, então o job
+  // não volta à fila duas vezes seguidas.
+  const resta = prazoFinalMs === undefined ? undefined : prazoFinalMs - FOLGA_DEPOIS_DA_IMAGEM_MS - Date.now();
+  if (jobId && !fichaPronta && resta !== undefined && resta < MINIMO_PARA_A_IMAGEM_MS) {
+    throw new ImagemFicaParaDepois();
+  }
+
   const promptDaImagem = [precosComCentavos(prompts[0]), qr.original ? QR_NO_PROMPT : ""].filter(Boolean).join("\n\n");
   // Só o ajuste copia a tipografia que já está na arte. Melhorar, recriar ou mudar de
   // formato desenha layout e texto de novo: é criação, não edição. Ver models.ts.
@@ -679,6 +766,10 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
       imagens: entradas,
       tamanho: TAMANHO_POR_FORMATO[formato],
       qualidade,
+      tempoMaximoMs:
+        resta === undefined
+          ? undefined
+          : Math.min(TEMPO_MAXIMO_DA_IMAGEM_MS, Math.max(TEMPO_MINIMO_DA_IMAGEM_MS, resta)),
     });
   } catch (e) {
     await registrarGeracao({
@@ -733,6 +824,8 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
       ...(ajustando && manual.imagensAjuste?.length ? { imagensAjuste: manual.imagensAjuste } : {}),
       promptUsado: imagens[0].promptUsado,
     }),
+    // A leitura dos textos desta arte nova entra na fila logo abaixo.
+    conferencia: { url: imagemUrl, pendente: true },
   };
   delete briefingFinal.formatoNovo;
   if (qr.tirado) delete briefingFinal.qrCode;
@@ -750,6 +843,8 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
     })
     .eq("id", pecaId);
 
+  const conferencia = await porNaFilaAConferencia(peca.id, briefingFinal, imagemUrl);
+
   // A capa ficou pronta: as lâminas que ainda não têm arte entram na fila agora, com
   // ela anexada. Na primeira vez são todas; numa capa refeita, só as que falharam
   // esperando por ela. Antes de encerrar o pedido, senão ele fecharia com as lâminas
@@ -758,7 +853,28 @@ export async function gerarPeca(pecaId: string): Promise<ResultadoGeracaoPeca> {
 
   await encerrarPedidoSePronto(peca.pedido_id);
 
-  return { imagemUrl, promptUsado: imagens[0].promptUsado, liberadas };
+  return { imagemUrl, promptUsado: imagens[0].promptUsado, liberadas, conferencia };
+}
+
+// A leitura dos textos da arte (ver conferir-peca.ts) vai para a fila depois que a
+// peça já está salva, para o job nunca achar a imagem de antes. Uma tentativa só: a
+// conferência é ajuda, e falhar nela não pode mexer na arte. Nunca lança.
+async function porNaFilaAConferencia(
+  pecaId: string,
+  briefing: BriefingPecaManual,
+  imagemUrl: string,
+): Promise<boolean> {
+  try {
+    await enfileirar("conferir_peca", pecaId, undefined, { maxTentativas: 1 });
+    return true;
+  } catch (e) {
+    console.error("[gerar-peca] a conferência não entrou na fila:", e);
+    await createAdminClient()
+      .from("pecas")
+      .update({ briefing: { ...briefing, conferencia: { url: imagemUrl, falhou: true } } })
+      .eq("id", pecaId);
+    return false;
+  }
 }
 
 // O roteiro inteiro está na peça; o diretor recebe as outras lâminas só como contexto.
@@ -813,6 +929,7 @@ async function porNaFilaAsLaminas(pedidoId: string, capaId: string): Promise<num
   const { data: naFila } = await supabase
     .from("fila_jobs")
     .select("referencia_id")
+    .eq("tipo", "gerar_peca")
     .in(
       "referencia_id",
       laminas.map((p) => p.id),
@@ -880,6 +997,7 @@ export async function religarLaminasParadas(): Promise<number> {
     const { data: naFila, error: erroFila } = await supabase
       .from("fila_jobs")
       .select("referencia_id")
+      .eq("tipo", "gerar_peca")
       .in(
         "referencia_id",
         paradas.map((p) => p.id as string),
@@ -976,8 +1094,9 @@ async function criarComDiretorArte(
     imagensDoPedido: ImagemParaDiretor[];
     logosParceiros: string[];
     carrossel?: { lamina: number; total: number; outras: string; capa?: string };
+    prazo?: number;
   },
-): Promise<{ prompts: string[]; uso?: { modelo: string; entrada: number; saida: number } }> {
+): Promise<{ prompts: string[]; uso?: { modelo: string; entrada: number; saida: number }; reserva?: boolean }> {
   const evento = manual.arteDeEvento === true;
   try {
     const r = await montarPromptDiretorArte({
@@ -1006,14 +1125,17 @@ async function criarComDiretorArte(
       imagensDoPedido: ctx.imagensDoPedido,
       logosParceiros: ctx.logosParceiros,
       carrossel: ctx.carrossel,
+      prazo: ctx.prazo,
     });
     return { prompts: [r.prompt], uso: r.uso };
   } catch (e) {
+    // Sem saldo o montador antigo e a imagem também falhariam: o aviso sai já.
+    if (semSaldo(e)) throw e;
     // O montador antigo não conhece os textos da arte lida nem os das imagens do
     // pedido: a fila tentar de novo é melhor do que entregar uma peça sem as
     // informações do cliente.
     if (ctx.arteAntiga || ctx.imagensDoPedido.some((i) => i.textos.length > 0)) throw e;
     console.error("[gerar-peca] diretor de arte falhou, usando o montador antigo:", e);
-    return montarPrompt(ctx.briefingLegado);
+    return { ...(await montarPrompt(ctx.briefingLegado)), reserva: true };
   }
 }

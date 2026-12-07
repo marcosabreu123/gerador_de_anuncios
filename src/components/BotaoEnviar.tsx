@@ -7,16 +7,18 @@ import { useFormStatus } from "react-dom";
 export default function BotaoEnviar({
   className = "btn btn-primary",
   title,
+  disabled = false,
   children,
 }: {
   className?: string;
   title?: string;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   const { pending } = useFormStatus();
 
   return (
-    <button type="submit" disabled={pending} className={className} title={title}>
+    <button type="submit" disabled={pending || disabled} className={className} title={title}>
       {pending && <span className="spinner" aria-hidden="true" />}
       {children}
     </button>

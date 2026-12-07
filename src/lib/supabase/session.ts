@@ -10,6 +10,7 @@ const ROTAS_PROTEGIDAS = [
   "/financeiro",
   "/cobrancas",
   "/configuracoes",
+  "/como-usar",
   "/sem-acesso",
 ];
 

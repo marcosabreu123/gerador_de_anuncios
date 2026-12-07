@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
+import { avisoDeSaldo } from "@/lib/ai/erros-openai";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
   } catch (e) {
     console.error("[/api/geracoes/transcrever]", e);
     return NextResponse.json(
-      { error: "Não consegui ouvir o áudio. Tente de novo ou digite o pedido." },
+      { error: avisoDeSaldo(e) ?? "Não consegui ouvir o áudio. Tente de novo ou digite o pedido." },
       { status: 502 },
     );
   }

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { transcreverAudio } from "@/lib/ai/agente-pedido";
 import { conversarCadastro, prepararImagem, recortarLogo, type ImagemNova } from "@/lib/ai/cadastro-ia";
 import { TEXT_PROMPT_BUILDER_MODEL } from "@/lib/ai/models";
+import { avisoDeSaldo } from "@/lib/ai/erros-openai";
 import {
   CAMPOS_FICHA,
   anexosValidos,
@@ -91,7 +92,10 @@ export async function POST(request: NextRequest) {
       });
     } catch (e) {
       console.error("[/api/clientes/cadastro-ia] transcrição:", e);
-      return NextResponse.json({ error: "Não consegui ouvir o áudio. Grave de novo ou digite." }, { status: 502 });
+      return NextResponse.json(
+        { error: avisoDeSaldo(e) ?? "Não consegui ouvir o áudio. Grave de novo ou digite." },
+        { status: 502 },
+      );
     }
     if (!transcricao) {
       return NextResponse.json({ error: "Não entendi o áudio. Grave de novo ou digite." }, { status: 400 });
@@ -168,7 +172,7 @@ export async function POST(request: NextRequest) {
     });
     // A transcrição volta junto: o que o sócio falou não pode se perder.
     return NextResponse.json(
-      { error: "A IA não respondeu agora. Tente de novo.", transcricao },
+      { error: avisoDeSaldo(e) ?? "A IA não respondeu agora. Tente de novo.", transcricao },
       { status: 500 },
     );
   }

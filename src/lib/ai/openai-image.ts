@@ -190,18 +190,23 @@ async function gerarUma(
   imagens: EntradaImagem[],
   tamanho: string,
   qualidade: "low" | "medium" | "high",
+  tempoMaximoMs: number | undefined,
 ): Promise<ImagemGerada | null> {
   const promptFinal = construirPromptComImagens(prompt, imagens);
+  const opcoes = tempoMaximoMs ? { timeout: tempoMaximoMs } : undefined;
 
   const resp =
     imagens.length === 0
-      ? await client.images.generate({
-          model: modelo,
-          prompt: promptFinal,
-          size: tamanho,
-          quality: qualidade,
-          background: "opaque",
-        })
+      ? await client.images.generate(
+          {
+            model: modelo,
+            prompt: promptFinal,
+            size: tamanho,
+            quality: qualidade,
+            background: "opaque",
+          },
+          opcoes,
+        )
       : await client.images.edit({
           model: modelo,
           prompt: promptFinal,
@@ -219,7 +224,7 @@ async function gerarUma(
           size: tamanho,
           quality: qualidade,
           background: "opaque",
-        });
+        }, opcoes);
 
   const b64 = resp.data?.[0]?.b64_json;
   if (!b64) return null;
@@ -246,6 +251,9 @@ export interface OpcoesGeracao {
   modelo?: string; // default: IMAGE_MODEL
   tamanho?: string; // "1024x1024" etc. default "auto" (preserva/decide automaticamente)
   qualidade?: "low" | "medium" | "high"; // default "high"
+  // Quanto a chamada pode esperar, abaixo dos 85 s do cliente: o worker passa o
+  // tempo que ainda sobra na função dele (ver gerar-peca.ts).
+  tempoMaximoMs?: number;
 }
 
 // Gera uma imagem por prompt em paralelo (cada uma com sua própria direção
@@ -261,7 +269,7 @@ export async function gerarVariacoes(opts: OpcoesGeracao): Promise<ImagemGerada[
   const imagens = opts.imagens ?? [];
 
   const resultados = await Promise.allSettled(
-    prompts.map((prompt) => gerarUma(client, modelo, prompt, imagens, tamanho, qualidade)),
+    prompts.map((prompt) => gerarUma(client, modelo, prompt, imagens, tamanho, qualidade, opts.tempoMaximoMs)),
   );
 
   const geradas: ImagemGerada[] = [];
@@ -276,9 +284,10 @@ export async function gerarVariacoes(opts: OpcoesGeracao): Promise<ImagemGerada[
 
   if (geradas.length === 0) {
     // O motivo real vai para a tela e para `geracoes`: moderação e limite de uso
-    // pedem reações diferentes, e "verifique a API key" não ajudava em nenhuma.
+    // pedem reações diferentes, e "verifique a API key" não ajudava em nenhuma. O
+    // erro original segue na causa, que é onde o custo e o aviso ao operador olham.
     const detalhe = motivo instanceof Error ? `: ${motivo.message}` : "";
-    throw new Error(`A OpenAI não gerou a imagem${detalhe}`);
+    throw new Error(`A OpenAI não gerou a imagem${detalhe}`, { cause: motivo });
   }
   return geradas;
 }

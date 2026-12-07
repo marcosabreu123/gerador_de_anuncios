@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, ImagePlus, Mic, Minus, Sparkles, Square, WandSparkles, X } from "lucide-react";
+import { Check, ChevronDown, ImagePlus, Mic, Minus, Sparkles, Square, WandSparkles, X } from "lucide-react";
 import { lerRespostaJSON } from "@/lib/fetch-json";
 import GerandoMensagem from "@/components/GerandoMensagem";
 import { TituloCard } from "@/components/ui";
@@ -101,6 +101,14 @@ const MODOS_DA_IMAGEM: { valor: ModoImagemEnviada; label: string; ajuda: string 
 // tela sugere o "Ajustar esta arte".
 const PEDE_A_MESMA_ARTE =
   /n[aã]o (?:alter|mud|mex)|mesma arte|igualzinh|s[oó] (?:troc|mud|alter|aument|corrij|tir)|(?:aument|melhor)\w* a (?:resolu|qualidade|nitidez)|mais n[ií]tid|alta resolu/i;
+
+// Verbo de mudar uma arte que já existe: trocar, pôr, tirar, corrigir, manter. Com uma
+// imagem só no "Usar no pedido", o pedido pode ser para mudar aquela arte ou para fazer
+// outra com ela, e as duas saem bem diferentes: a tela pergunta antes de gerar. Na
+// análise de 07/12/2026, pedidos assim viraram arte nova quando o operador queria a
+// mesma arte com uma mudança.
+const PEDE_MUDANCA_NA_ARTE =
+  /(?<!\p{L})(?:troc|troqu|substitu|adicion|acrescent|coloc|coloqu|inclu|insir|inser|retir|tir[aeo]|remov|apag|mud[aeo]|alter|corrig|corrij|mant(?:er|[eé]m)|mantenh|aument|diminu)\p{L}*/iu;
 
 // Pedido de manter os produtos da arte como estão. Melhorar e Criar nova arte desenham
 // os produtos de novo, numa composição nova: em 27/11/2026, "mantenha a originalidade
@@ -226,11 +234,33 @@ export default function NovaGeracaoForm({
   const trabalhaSobreArte = mostraModos && modoTransformacao !== "referencia";
   // Ajustar sai numa imagem só, no formato da arte enviada (ver gerar-peca.ts).
   const ajustandoArte = trabalhaSobreArte && modoTransformacao === "ajustar_arte";
+  // A imagem para a qual o operador já respondeu "Fazer outra arte". Imagem trocada,
+  // pergunta de novo.
+  const [outraArteDe, setOutraArteDe] = useState<string | null>(null);
+  const perguntaModo =
+    mostraModos &&
+    modoTransformacao === "referencia" &&
+    outraArteDe !== imagens[0]?.url &&
+    (PEDE_A_MESMA_ARTE.test(prompt) || PEDE_MUDANCA_NA_ARTE.test(prompt));
+  // Melhorar e Criar nova arte desenham os produtos de novo: pedido de mantê-los como
+  // estão pede o Ajustar esta arte.
   const sugereAjustar =
     mostraModos &&
-    (modoTransformacao === "referencia"
-      ? PEDE_A_MESMA_ARTE.test(prompt)
-      : modoTransformacao !== "ajustar_arte" && (PEDE_A_MESMA_ARTE.test(prompt) || PEDE_O_PRODUTO_ORIGINAL.test(prompt)));
+    modoTransformacao !== "referencia" &&
+    modoTransformacao !== "ajustar_arte" &&
+    (PEDE_A_MESMA_ARTE.test(prompt) || PEDE_O_PRODUTO_ORIGINAL.test(prompt));
+  // Visual, tipo de imagem, estilo e impacto ficam fechados: quase todo pedido sai bem
+  // com a identidade do cliente e a IA decidindo. Abertos quando o pedido repetido
+  // trouxe alguma escolha, para ela não ficar escondida.
+  const [maisOpcoes, setMaisOpcoes] = useState(() =>
+    Boolean(
+      repetir &&
+        (repetir.arteDeEvento ||
+          (repetir.estilo ?? "ia_decide") !== "ia_decide" ||
+          (repetir.intensidade ?? "ia_decide") !== "ia_decide" ||
+          (repetir.tipoImagem ?? "ia_decide") !== "ia_decide"),
+    ),
+  );
   const produtosDasImagens = !trabalhaSobreArte && imagens.some((i) => i.usar.includes("produtos"));
   const [sugestao, setSugestao] = useState<SugestaoDeBriefing | null>(null);
   const [melhorando, setMelhorando] = useState(false);
@@ -668,6 +698,17 @@ export default function NovaGeracaoForm({
   const hoje = hojeSP();
   const amanha = somarDias(hoje, 1);
   const pecasNaPrevia = carrossel ? laminas : ajustandoArte ? 1 : quantidade;
+  // O que está escolhido em "Mais opções", para nada ficar escondido com ele fechado.
+  const escolhasVisuais = [
+    arteDeEvento && "Arte de evento",
+    tipoImagem !== "ia_decide" && TIPOS_IMAGEM.find((t) => t.valor === tipoImagem)?.label,
+    estilo !== "ia_decide" && `Estilo ${ESTILOS.find((e) => e.valor === estilo)?.label.toLowerCase()}`,
+    intensidade !== "ia_decide" && `Impacto ${INTENSIDADES.find((i) => i.valor === intensidade)?.label.toLowerCase()}`,
+  ].filter(Boolean);
+  const resumoDasOpcoes =
+    escolhasVisuais.length > 0
+      ? escolhasVisuais.join(" · ")
+      : "Identidade do cliente, com a IA decidindo o tipo de imagem, o estilo e o impacto.";
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
@@ -764,11 +805,34 @@ export default function NovaGeracaoForm({
                       : "Escreva a ideia e monte o roteiro: a IA divide os textos entre as lâminas, e você confere antes de gerar."}
             </p>
           )}
+          {perguntaModo && (
+            <div className="quadro p-4 flex flex-col gap-2.5" role="group" aria-label="Mudar a arte enviada ou fazer outra">
+              <p className="text-sm font-medium">Você quer mudar a arte enviada ou fazer outra a partir dela?</p>
+              <p className="text-[13px] text-[var(--muted)]">
+                Mudar esta arte mantém tudo como está e troca só o que você escreveu. Fazer outra arte cria uma arte
+                nova, usando a imagem como ajuda.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModoTransformacao("ajustar_arte")}
+                  className="btn btn-primary btn-sm"
+                >
+                  Mudar esta arte
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutraArteDe(imagens[0]?.url ?? null)}
+                  className="btn btn-outline btn-sm"
+                >
+                  Fazer outra arte
+                </button>
+              </div>
+            </div>
+          )}
           {sugereAjustar && (
             <p className="text-[13px] text-[var(--muted)]">
-              {modoTransformacao === "referencia"
-                ? "Para manter a arte enviada e mudar só o que você pediu, use "
-                : "Para manter os produtos exatamente como estão na arte, use "}
+              Para manter os produtos exatamente como estão na arte, use{" "}
               <button
                 type="button"
                 onClick={() => setModoTransformacao("ajustar_arte")}
@@ -776,9 +840,7 @@ export default function NovaGeracaoForm({
               >
                 Ajustar esta arte
               </button>
-              {modoTransformacao === "referencia"
-                ? ". No Usar no pedido sai uma arte nova."
-                : ". Aqui a IA desenha os produtos de novo, numa composição nova."}
+              . Aqui a IA desenha os produtos de novo, numa composição nova.
             </p>
           )}
           {roteiroNaArteUnica && (
@@ -1117,52 +1179,73 @@ export default function NovaGeracaoForm({
           </section>
         </div>
 
-        <section className="card p-5 grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5">
-          <div className="lg:col-span-2 flex flex-col gap-2">
-            <Grupo titulo="Visual da arte">
-              <Opcao ativo={!arteDeEvento} onClick={() => mudarArteDeEvento(false)}>
-                Identidade do cliente
-              </Opcao>
-              <Opcao ativo={arteDeEvento} onClick={() => mudarArteDeEvento(true)}>
-                Arte de evento
-              </Opcao>
-            </Grupo>
-            <p className="text-[13px] text-[var(--muted)]">
-              {arteDeEvento
-                ? "Segue o estilo do evento ou da tendência que o pedido citar, como o lançamento de um jogo, a Copa ou o Halloween. Uma imagem do estilo ajuda. Cores, letra e referências do cliente ficam de fora, e a logo continua assinando."
-                : "Cores, letra e estilo cadastrados do cliente."}
-            </p>
-          </div>
+        <section className="card p-5 flex flex-col gap-4">
+          <button
+            type="button"
+            onClick={() => setMaisOpcoes(!maisOpcoes)}
+            aria-expanded={maisOpcoes}
+            aria-controls="mais-opcoes"
+            className="flex items-center justify-between gap-3 text-left"
+          >
+            <span className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-sm font-semibold">Mais opções</span>
+              <span className="text-[13px] text-[var(--muted)]">{resumoDasOpcoes}</span>
+            </span>
+            <ChevronDown
+              size={18}
+              aria-hidden="true"
+              className={`shrink-0 text-[var(--muted)] transition-transform ${maisOpcoes ? "rotate-180" : ""}`}
+            />
+          </button>
+          {maisOpcoes && (
+            <div id="mais-opcoes" className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5 border-t border-[var(--border)] pt-4">
+              <div className="lg:col-span-2 flex flex-col gap-2">
+                <Grupo titulo="Visual da arte">
+                  <Opcao ativo={!arteDeEvento} onClick={() => mudarArteDeEvento(false)}>
+                    Identidade do cliente
+                  </Opcao>
+                  <Opcao ativo={arteDeEvento} onClick={() => mudarArteDeEvento(true)}>
+                    Arte de evento
+                  </Opcao>
+                </Grupo>
+                <p className="text-[13px] text-[var(--muted)]">
+                  {arteDeEvento
+                    ? "Segue o estilo do evento ou da tendência que o pedido citar, como o lançamento de um jogo, a Copa ou o Halloween. Uma imagem do estilo ajuda. Cores, letra e referências do cliente ficam de fora, e a logo continua assinando."
+                    : "Cores, letra e estilo cadastrados do cliente."}
+                </p>
+              </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-2">
-            <Grupo titulo="Tipo de imagem">
-              {TIPOS_IMAGEM.map((t) => (
-                <Opcao key={t.valor} ativo={tipoImagem === t.valor} onClick={() => setTipoImagem(t.valor)}>
-                  {t.label}
-                </Opcao>
-              ))}
-            </Grupo>
-            <p className="text-[13px] text-[var(--muted)]">
-              {TIPOS_IMAGEM.find((t) => t.valor === tipoImagem)?.ajuda ||
-                "A IA escolhe pelo pedido: se ele pedir ilustração ou flyer gráfico, a arte segue."}
-            </p>
-          </div>
+              <div className="lg:col-span-2 flex flex-col gap-2">
+                <Grupo titulo="Tipo de imagem">
+                  {TIPOS_IMAGEM.map((t) => (
+                    <Opcao key={t.valor} ativo={tipoImagem === t.valor} onClick={() => setTipoImagem(t.valor)}>
+                      {t.label}
+                    </Opcao>
+                  ))}
+                </Grupo>
+                <p className="text-[13px] text-[var(--muted)]">
+                  {TIPOS_IMAGEM.find((t) => t.valor === tipoImagem)?.ajuda ||
+                    "A IA escolhe pelo pedido: se ele pedir ilustração ou flyer gráfico, a arte segue."}
+                </p>
+              </div>
 
-          <Grupo titulo="Estilo visual">
-            {ESTILOS.map((e) => (
-              <Opcao key={e.valor} ativo={estilo === e.valor} onClick={() => setEstilo(e.valor)}>
-                {e.label}
-              </Opcao>
-            ))}
-          </Grupo>
+              <Grupo titulo="Estilo visual">
+                {ESTILOS.map((e) => (
+                  <Opcao key={e.valor} ativo={estilo === e.valor} onClick={() => setEstilo(e.valor)}>
+                    {e.label}
+                  </Opcao>
+                ))}
+              </Grupo>
 
-          <Grupo titulo="Impacto visual">
-            {INTENSIDADES.map((i) => (
-              <Opcao key={i.valor} ativo={intensidade === i.valor} onClick={() => setIntensidade(i.valor)}>
-                {i.label}
-              </Opcao>
-            ))}
-          </Grupo>
+              <Grupo titulo="Impacto visual">
+                {INTENSIDADES.map((i) => (
+                  <Opcao key={i.valor} ativo={intensidade === i.valor} onClick={() => setIntensidade(i.valor)}>
+                    {i.label}
+                  </Opcao>
+                ))}
+              </Grupo>
+            </div>
+          )}
         </section>
       </div>
 
@@ -1319,6 +1402,7 @@ export default function NovaGeracaoForm({
               transcrevendo ||
               melhorando ||
               aprovacaoPendente ||
+              perguntaModo ||
               bloqueadoSemSaldo ||
               Boolean(prazo && prazo < hoje)
             }
@@ -1337,6 +1421,8 @@ export default function NovaGeracaoForm({
               ? carrossel
                 ? "Aprove ou descarte o roteiro"
                 : "Aprove ou descarte a sugestão"
+              : perguntaModo
+                ? "Responda sobre a arte enviada"
               : precisaRoteiro
                 ? melhorando
                   ? "Montando o roteiro…"

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Download, ImagePlus, Maximize2, PencilLine, Proportions, X } from "lucide-react";
+import { Check, CircleCheck, Download, ImagePlus, Maximize2, PencilLine, Proportions, TriangleAlert, X } from "lucide-react";
+import { assinarMarcados, gravarMarcados, lerMarcados } from "@/lib/conferencia-manual";
 import { lerRespostaJSON } from "@/lib/fetch-json";
 import { baixarArte } from "@/lib/download";
 import { enviarImagemParaStorage } from "@/lib/upload-storage";
@@ -14,6 +15,7 @@ import {
   MAX_IMAGENS_AJUSTE,
   formatarBRL,
   type BriefingPecaManual,
+  type ConferenciaDaArte,
   type LaminaCarrossel,
   type Peca,
   type VersaoPeca,
@@ -41,6 +43,42 @@ function formatoDa(peca: Peca): Formato {
 // A lâmina de carrossel que a peça é. As peças do "Outro formato" não são lâminas.
 function laminaDa(peca: Peca): LaminaCarrossel | undefined {
   return (peca.briefing as BriefingPecaManual | null)?.carrossel;
+}
+
+// A leitura automática dos textos, quando é da imagem que está na peça (ver
+// conferir-peca.ts). A de uma versão anterior não vale para esta.
+function conferenciaDa(peca: Peca): ConferenciaDaArte | undefined {
+  const conferencia = (peca.briefing as BriefingPecaManual | null)?.conferencia;
+  return conferencia && peca.imagem_url && conferencia.url === peca.imagem_url ? conferencia : undefined;
+}
+
+function conferindo(peca: Peca): boolean {
+  return peca.status === "gerada" && Boolean(conferenciaDa(peca)?.pendente);
+}
+
+// Quantos ajustes a arte em uso já recebeu. Cada passada do gerador escurece e borra
+// um pouco a arte inteira (ver ajustar-esta-arte nas notas de 07/12/2026).
+function ajustesAteAqui(peca: Peca): number {
+  const versoes = versoesDa(peca);
+  const atual = versoes.findIndex((v) => v.url === peca.imagem_url);
+  return atual < 0 ? 0 : versoes.slice(0, atual + 1).filter((v) => v.ajuste).length;
+}
+
+// O que olhar na arte ampliada antes de aprovar. Quem aprova pode não ser quem pediu:
+// em 07/12/2026 os erros de letra e de logo dos últimos pedidos só o dono via.
+function itensDaConferencia(formato: Formato): { id: string; texto: string }[] {
+  return [
+    { id: "logo", texto: "A logo é a do cliente, sem letra ou desenho mudado" },
+    { id: "textos", texto: "Textos, preços e datas certos, sem letra trocada" },
+    { id: "contatos", texto: "Telefone e @, se a arte tiver, iguais aos do cadastro" },
+    {
+      id: "borda",
+      texto:
+        formato === "story-9-16"
+          ? "Nada importante colado no alto ou na base, onde o Instagram cobre"
+          : "Nada importante cortado ou colado na borda",
+    },
+  ];
 }
 
 // Uma por vez e numeradas, para saírem na ordem de publicar. O navegador pode pedir
@@ -114,14 +152,33 @@ export default function PecasDoPedido({
   const paradas = pecas.filter((p) => p.status === "pendente" && !esperandoCapa(p)).length;
   // Carrossel inteiro pronto: as lâminas saem juntas, na ordem, para publicar.
   const laminasProntas = laminas.length > 0 && laminas.every((p) => p.imagem_url);
+  // A leitura automática dos textos sai depois da arte: a tela segue atualizando até ela.
+  const conferenciaEmCurso = pecas.some(conferindo);
+
+  // Marcações da lista "Conferir antes de aprovar", uma linha por peça, na ordem das
+  // peças. No servidor não há marcação: a tela abre sem nada marcado e lê o navegador.
+  const marcacoes = useSyncExternalStore(
+    assinarMarcados,
+    () => pecas.map((p) => (p.imagem_url ? lerMarcados(p.id, p.imagem_url) : "")).join("\n"),
+    () => "",
+  );
+  const linhasMarcadas = marcacoes.split("\n");
+  const marcadosDa = (indice: number) => new Set((linhasMarcadas[indice] ?? "").split(",").filter(Boolean));
+  function alternarItem(peca: Peca, indice: number, item: string) {
+    if (!peca.imagem_url) return;
+    const marcados = marcadosDa(indice);
+    if (marcados.has(item)) marcados.delete(item);
+    else marcados.add(item);
+    gravarMarcados(peca.id, peca.imagem_url, [...marcados]);
+  }
 
   // Só fica atualizando enquanto há trabalho em curso: lote concluído não
   // precisa de polling consumindo requisição à toa.
   useEffect(() => {
-    if (!emAndamento) return;
+    if (!emAndamento && !conferenciaEmCurso) return;
     const timer = setInterval(() => router.refresh(), INTERVALO_ATUALIZACAO_MS);
     return () => clearInterval(timer);
-  }, [emAndamento, router]);
+  }, [emAndamento, conferenciaEmCurso, router]);
 
   // Enquanto houver peça parada na fila, esta tela chama o worker. É a forma
   // mais confiável de o lote andar: o disparo feito pelo servidor na hora do
@@ -265,7 +322,8 @@ export default function PecasDoPedido({
         <div className="card px-4 py-3 flex items-center gap-3">
           <span className="spinner" aria-hidden="true" />
           <p className="text-sm">
-            Produzindo as peças… pode fechar esta tela, o lote continua rodando.
+            Produzindo as peças. Cada arte leva de 1 a 3 minutos, e você pode fechar esta tela. Se algo falhar, o
+            app tenta de novo sozinho e avisa aqui o que fazer.
           </p>
         </div>
       )}
@@ -274,6 +332,7 @@ export default function PecasDoPedido({
 
       {esperandoAprovacao && (
         <p className="text-[13px] text-[var(--muted)]">
+          Aprovar é o último passo: aprove só quando o cliente disser que gostou da arte.{" "}
           {emTeste ? (
             "Cliente em teste: aprovar não usa crédito."
           ) : (
@@ -315,7 +374,13 @@ export default function PecasDoPedido({
       />
 
       <div className={unica ? "" : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-4"}>
-        {pecas.map((peca) => (
+        {pecas.map((peca, indice) => {
+          const itensConferencia = itensDaConferencia(formatoDa(peca));
+          const marcados = marcadosDa(indice);
+          const conferida = itensConferencia.every((item) => marcados.has(item.id));
+          const automatica = conferenciaDa(peca);
+          const ajustes = ajustesAteAqui(peca);
+          return (
           <div
             key={peca.id}
             className={`card p-3 min-w-0 ${
@@ -381,6 +446,58 @@ export default function PecasDoPedido({
                 </p>
               )}
 
+              {/* A leitura automática dos textos ajuda, mas não substitui a conferência abaixo. */}
+              {peca.status === "gerada" && automatica && (
+                automatica.pendente ? (
+                  <p className="flex items-center gap-2 text-[13px] text-[var(--muted)]">
+                    <span className="spinner" aria-hidden="true" />
+                    Conferindo os textos da arte…
+                  </p>
+                ) : automatica.falhou ? (
+                  <p className="text-[13px] text-[var(--muted)]">
+                    A conferência automática não rodou nesta arte. Confira os textos com atenção.
+                  </p>
+                ) : automatica.problemas && automatica.problemas.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--warning)] px-3 py-2.5">
+                    <p className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--warning)]">
+                      <TriangleAlert size={14} aria-hidden="true" />
+                      A conferência automática achou {automatica.problemas.length === 1 ? "um erro" : "erros"} de texto
+                    </p>
+                    <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px]">
+                      {automatica.problemas.map((problema) => (
+                        <li key={problema}>{problema}</li>
+                      ))}
+                    </ul>
+                    <p className="text-[13px] text-[var(--muted)]">
+                      Veja na arte ampliada. Se estiver errado mesmo, peça a correção em{" "}
+                      {unica ? "Ajustar esta arte" : "Ajustar"}.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-[13px] text-[var(--muted)]">
+                    <CircleCheck size={14} aria-hidden="true" />
+                    A conferência automática não achou erro de texto. Confira a logo mesmo assim.
+                  </p>
+                )
+              )}
+
+              {peca.imagem_url && peca.status === "gerada" && (
+                <fieldset className="flex flex-col gap-1.5">
+                  <legend className="mb-1.5 text-[13px] font-medium">Conferir antes de aprovar</legend>
+                  {itensConferencia.map((item) => (
+                    <label key={item.id} className="flex items-start gap-2 text-[13px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={marcados.has(item.id)}
+                        onChange={() => alternarItem(peca, indice, item.id)}
+                        className="mt-0.5 shrink-0"
+                      />
+                      <span>{item.texto}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+
               {peca.imagem_url && (
                 <div className="flex flex-wrap gap-2">
                   {peca.status !== "aprovada" && (
@@ -388,12 +505,15 @@ export default function PecasDoPedido({
                       <input type="hidden" name="id" value={peca.id} />
                       <BotaoEnviar
                         className="btn btn-primary btn-sm"
+                        disabled={peca.status === "gerada" && !conferida}
                         title={
-                          emTeste
-                            ? "Cliente em teste: não usa crédito"
-                            : peca.pacote_consumido
-                              ? "O crédito desta arte já foi usado"
-                              : "Usa 1 crédito do cliente"
+                          peca.status === "gerada" && !conferida
+                            ? `Marque os ${itensConferencia.length} itens da conferência para aprovar`
+                            : emTeste
+                              ? "Cliente em teste: não usa crédito"
+                              : peca.pacote_consumido
+                                ? "O crédito desta arte já foi usado"
+                                : "Usa 1 crédito do cliente"
                         }
                       >
                         <Check size={14} aria-hidden="true" />
@@ -562,6 +682,14 @@ export default function PecasDoPedido({
                       Ajustar esta arte
                     </label>
                   )}
+                  {/* O ajuste edita a versão em uso, e cada passada perde um pouco de nitidez. */}
+                  {ajustes >= 2 && (
+                    <p className="text-[13px] text-[var(--warning)]">
+                      Esta arte já passou por {ajustes} ajustes, e cada ajuste escurece e borra um pouco a arte
+                      inteira. O próximo parte da versão em uso: se uma anterior estava melhor, abra em Versões
+                      desta arte e clique em Usar esta versão antes de ajustar.
+                    </p>
+                  )}
                   <textarea
                     id={`ajuste-${peca.id}`}
                     value={instrucao}
@@ -650,7 +778,8 @@ export default function PecasDoPedido({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {ampliada && (

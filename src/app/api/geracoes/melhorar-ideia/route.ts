@@ -17,6 +17,7 @@ import {
 } from "@/lib/agencia/objetivos";
 import { rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
+import { avisoDeSaldo } from "@/lib/ai/erros-openai";
 import type { BrandKit, Cliente, ImagemDoPedido, Referencia } from "@/lib/agencia/types";
 
 export const runtime = "nodejs";
@@ -142,7 +143,10 @@ export async function POST(request: NextRequest) {
       ideia = [ideia.trim(), await transcreverPedido(audio, clienteId, rascunho)].filter(Boolean).join("\n");
     } catch (e) {
       console.error("[/api/geracoes/melhorar-ideia] transcrição:", e);
-      return NextResponse.json({ error: "Não consegui ouvir o áudio. Tente de novo ou digite a ideia." }, { status: 502 });
+      return NextResponse.json(
+        { error: avisoDeSaldo(e) ?? "Não consegui ouvir o áudio. Tente de novo ou digite a ideia." },
+        { status: 502 },
+      );
     }
     if (!ideia.trim()) {
       return NextResponse.json({ error: "Não entendi o áudio. Tente de novo ou digite a ideia." }, { status: 400 });
@@ -205,7 +209,7 @@ export async function POST(request: NextRequest) {
     });
     // A ideia volta junto: se veio de áudio, a transcrição não pode se perder.
     return NextResponse.json(
-      { error: "Não consegui melhorar agora. Você pode gerar com o seu texto.", ideia },
+      { error: avisoDeSaldo(e) ?? "Não consegui melhorar agora. Você pode gerar com o seu texto.", ideia },
       { status: 500 },
     );
   }

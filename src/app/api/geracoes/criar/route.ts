@@ -26,6 +26,7 @@ import { bloqueioDeGeracao, saldoDoCliente } from "@/lib/agencia/pacotes";
 import { levarCustoDoRascunho, rascunhoValido } from "@/lib/agencia/rascunho";
 import { transcreverPedido } from "@/lib/agencia/transcricao";
 import { diaValido, hojeSP } from "@/lib/datas";
+import { avisoDeSaldo } from "@/lib/ai/erros-openai";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
 import {
   MAX_FOTOS_PRODUTO,
@@ -315,7 +316,7 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json(
         {
-          error: "Não consegui ler as imagens enviadas. Tente de novo.",
+          error: avisoDeSaldo(e) ?? "Não consegui ler as imagens enviadas. Tente de novo.",
           transcricao: origem === "audio" ? prompt : undefined,
         },
         { status: 502 },

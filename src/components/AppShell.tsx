@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LogOut } from "lucide-react";
+import { CircleHelp, LogOut } from "lucide-react";
 import { signout } from "@/app/login/actions";
 import NavLinks, { type AlertaDoMenu } from "@/components/NavLinks";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -85,6 +85,11 @@ export default function AppShell({
           <Marca />
         </Link>
         <div className="flex items-center gap-1">
+          {/* A barra de baixo não tem lugar para a folha, e o colaborador nem tem barra. */}
+          <Link href="/como-usar" title="Como usar" className="btn btn-ghost btn-icone">
+            <CircleHelp size={16} aria-hidden="true" />
+            <span className="sr-only">Como usar</span>
+          </Link>
           <ThemeToggle variante="botao" />
           {sair}
         </div>

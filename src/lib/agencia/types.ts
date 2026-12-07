@@ -1,3 +1,5 @@
+import type { UsoDaReferencia } from "@/lib/ai/ajuste-arte";
+import type { LeituraDaArte } from "@/lib/ai/ler-arte";
 import type { LeituraDasReferencias } from "@/lib/ai/ler-referencias";
 import type { EstiloComunicacao, Formato, IntensidadeVisual, TipoImagem } from "@/lib/types";
 import type { CustoPorCategoria } from "./custo-por-etapa";
@@ -317,6 +319,20 @@ export interface BriefingPecaManual {
   // parte do roteiro desta lâmina; o roteiro inteiro fica aqui, para o diretor
   // saber o que as outras lâminas dizem e não repetir.
   carrossel?: LaminaCarrossel;
+  // Leitura automática dos textos da arte em uso (ver conferir-peca.ts). Vale só para
+  // a imagem de `url`: arte nova sem conferência não mostra a da anterior.
+  conferencia?: ConferenciaDaArte;
+}
+
+export interface ConferenciaDaArte {
+  url: string;
+  // Na fila, esperando a leitura.
+  pendente?: boolean;
+  // A leitura não saiu. A arte segue normal, e o operador confere sozinho.
+  falhou?: boolean;
+  // Erros objetivos de texto que a leitura achou, em português. Vazio é "nada achado".
+  problemas?: string[];
+  em?: string;
 }
 
 export interface LaminaCarrossel {
@@ -393,7 +409,22 @@ export interface Geracao {
   created_at: string;
 }
 
-export type TipoJob = "gerar_peca" | "planejar_pedido";
+export type TipoJob = "gerar_peca" | "planejar_pedido" | "conferir_peca";
+
+// O que a peça já tem pronto antes da imagem, guardado no job (payload.ficha). Quando a
+// imagem fica para a passada seguinte da fila, ou falha e a fila tenta de novo, a ficha
+// e a leitura da arte antiga não são feitas nem pagas outra vez. "Tentar de novo" cria
+// outro job, que começa do zero.
+export interface FichaGuardada {
+  prompt?: string;
+  // Como cada imagem anexada ao ajuste entra: recortada, inteira ou fora.
+  usosDoAjuste?: UsoDaReferencia[];
+  // A leitura da arte no "Criar nova arte", que é paga.
+  arteAntiga?: LeituraDaArte;
+  // O prompt veio do montador de reserva, porque o diretor de arte falhou.
+  reserva?: boolean;
+  criadaEm: string;
+}
 export type StatusJob = "pendente" | "processando" | "concluido" | "erro";
 
 export interface FilaJob {

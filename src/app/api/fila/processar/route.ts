@@ -1,8 +1,22 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { concluirJob, destravarJobsAbandonados, falharJob, reservarProximoJob } from "@/lib/agencia/fila";
-import { encerrarPedidoSePronto, gerarPeca, religarLaminasParadas } from "@/lib/agencia/gerar-peca";
+import { mensagemParaOperador, naoAdiantaRepetir } from "@/lib/ai/erros-openai";
+import { conferirPeca, marcarConferenciaQueFalhou } from "@/lib/agencia/conferir-peca";
+import {
+  adiarJob,
+  concluirJob,
+  destravarJobsAbandonados,
+  falharJob,
+  fichaDoJob,
+  reservarProximoJob,
+} from "@/lib/agencia/fila";
+import {
+  ImagemFicaParaDepois,
+  encerrarPedidoSePronto,
+  gerarPeca,
+  religarLaminasParadas,
+} from "@/lib/agencia/gerar-peca";
 import type { BriefingPecaManual } from "@/lib/agencia/types";
 
 export const runtime = "nodejs";
@@ -21,6 +35,18 @@ export const maxDuration = 120;
 // peça; o cron de minuto em minuto é a rede para o que sobrar.
 const ORCAMENTO_MS = 100_000;
 const RESERVA_POR_PECA_MS = 95_000;
+// Até quando a peça pode usar a função, com 10 s de margem antes dos 120 s. A ficha e
+// a imagem se medem por aqui: o que não couber sai na passada seguinte (ver gerar-peca.ts).
+const PRAZO_DA_PECA_MS = 110_000;
+
+// A função morreu no meio em todas as tentativas (ver destravarJobsAbandonados).
+const ESGOTOU_O_TEMPO = Symbol("esgotou o tempo");
+
+function textoDoTempoEsgotado(comArte: boolean): string {
+  return comArte
+    ? "Ele passou do tempo em todas as tentativas. Peça o ajuste de novo, com uma mudança de cada vez."
+    : "A arte passou do tempo em todas as tentativas e não saiu. Clique em Tentar de novo. Se falhar outra vez, encurte o pedido ou tire uma das imagens dele.";
+}
 
 // Worker da fila. Acionado pelo cron da Vercel (ver vercel.json) e também
 // manualmente logo após a aprovação de um pedido, para o lote começar na
@@ -34,12 +60,17 @@ export async function POST(request: NextRequest) {
   const inicio = Date.now();
   const { religados, esgotados } = await destravarJobsAbandonados();
   for (const job of esgotados) {
-    await marcarPecaComErro(job.referencia_id, true, "A geração foi interrompida em todas as tentativas.");
+    // A conferência que morreu no meio não mexe na arte: só some o "Conferindo".
+    if (job.tipo === "conferir_peca") await marcarConferenciaQueFalhou(job.referencia_id);
+    else await marcarPecaComErro(job.referencia_id, true, ESGOTOU_O_TEMPO);
   }
-  const processados: { jobId: string; tipo: string; ok: boolean; erro?: string }[] = [];
+  const processados: { jobId: string; tipo: string; ok: boolean; adiada?: boolean; erro?: string }[] = [];
   // Lâminas de carrossel que entraram na fila porque a capa ficou pronta. As que
   // ficaram paradas numa liberação que falhou entram aqui também.
   let liberadas = await religarLaminasParadas();
+  // Imagens que ficaram para a passada seguinte e conferências que entraram na fila:
+  // cada uma ganha uma invocação, para não esperar o próximo minuto do cron.
+  let seguintes = 0;
 
   // A primeira iteração sempre roda: com o orçamento apertado de 120s, a
   // checagem de tempo sozinha nunca liberaria nem uma peça, e a fila ficaria
@@ -52,23 +83,39 @@ export async function POST(request: NextRequest) {
 
     try {
       if (job.tipo === "gerar_peca") {
-        liberadas += (await gerarPeca(job.referencia_id)).liberadas;
+        const feita = await gerarPeca(job.referencia_id, {
+          jobId: job.id,
+          ficha: fichaDoJob(job),
+          prazoFinalMs: inicio + PRAZO_DA_PECA_MS,
+        });
+        liberadas += feita.liberadas;
+        if (feita.conferencia) seguintes += 1;
+      } else if (job.tipo === "conferir_peca") {
+        await conferirPeca(job.referencia_id);
       } else {
         throw new Error(`Tipo de job desconhecido: ${job.tipo}`);
       }
       await concluirJob(job.id);
       processados.push({ jobId: job.id, tipo: job.tipo, ok: true });
     } catch (e) {
+      if (e instanceof ImagemFicaParaDepois) {
+        await adiarJob(job);
+        seguintes += 1;
+        processados.push({ jobId: job.id, tipo: job.tipo, ok: true, adiada: true });
+        continue;
+      }
       const erro = e instanceof Error ? e.message : String(e);
       console.error(`[fila] job ${job.id} falhou:`, e);
-      await falharJob(job, erro);
-      await marcarPecaComErro(job.referencia_id, job.tentativas >= job.max_tentativas, erro);
+      // O texto técnico fica no job; a peça recebe o que o operador entende e o que fazer.
+      const definitivo = job.tentativas >= job.max_tentativas || naoAdiantaRepetir(e);
+      await falharJob(job, erro, { definitivo });
+      if (job.tipo === "gerar_peca") await marcarPecaComErro(job.referencia_id, definitivo, e);
       processados.push({ jobId: job.id, tipo: job.tipo, ok: false, erro });
     }
   }
 
   // As lâminas saem juntas, uma invocação para cada, como as peças de um pedido novo.
-  if (liberadas > 0) dispararWorker(request, liberadas);
+  if (liberadas + seguintes > 0) dispararWorker(request, liberadas + seguintes);
 
   return NextResponse.json({
     destravados: religados,
@@ -84,7 +131,10 @@ export async function POST(request: NextRequest) {
 // que o próprio sistema ainda vai resolver sozinho.
 //
 // Não há crédito a devolver: ele só sai na aprovação, e peça sem arte não é aprovada.
-async function marcarPecaComErro(pecaId: string, definitivo: boolean, erro: string) {
+//
+// `falha` é o erro da geração, traduzido aqui para o operador (ver erros-openai.ts), ou
+// ESGOTOU_O_TEMPO, quando a função morreu no meio em todas as tentativas.
+async function marcarPecaComErro(pecaId: string, definitivo: boolean, falha: unknown) {
   try {
     const supabase = createAdminClient();
     const { data: peca } = await supabase
@@ -93,6 +143,12 @@ async function marcarPecaComErro(pecaId: string, definitivo: boolean, erro: stri
       .eq("id", pecaId)
       .maybeSingle();
     if (!peca) return;
+
+    const comArte = Boolean(peca.imagem_url);
+    const erro =
+      falha === ESGOTOU_O_TEMPO
+        ? textoDoTempoEsgotado(comArte)
+        : mensagemParaOperador(falha, { vaiTentarDeNovo: !definitivo, comArte });
 
     // Peça que já tem imagem só pode ter falhado num ajuste, e a entrega de antes
     // continua valendo: não vira erro e o botão "Tentar de novo" não aparece para

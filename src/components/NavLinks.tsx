@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Palette, Settings, Store, Wallet, type LucideIcon } from "lucide-react";
+import { CircleHelp, LayoutDashboard, Palette, Settings, Store, Wallet, type LucideIcon } from "lucide-react";
 
 const ITENS: {
   href: string;
@@ -11,12 +11,16 @@ const ITENS: {
   rotuloCurto?: string;
   icone: LucideIcon;
   soSocio: boolean;
+  // Fica fora da barra do celular, que já tem cinco itens: lá a folha abre pelo botão
+  // de ajuda do topo (ver AppShell).
+  soNaLateral?: boolean;
 }[] = [
   { href: "/dashboard", rotulo: "Painel", icone: LayoutDashboard, soSocio: true },
   { href: "/producao", rotulo: "Produção", icone: Palette, soSocio: false },
   { href: "/clientes", rotulo: "Clientes", icone: Store, soSocio: true },
   { href: "/financeiro", rotulo: "Financeiro", icone: Wallet, soSocio: true },
   { href: "/configuracoes", rotulo: "Configurações", rotuloCurto: "Ajustes", icone: Settings, soSocio: true },
+  { href: "/como-usar", rotulo: "Como usar", icone: CircleHelp, soSocio: false, soNaLateral: true },
 ];
 
 export interface AlertaDoMenu {
@@ -94,7 +98,7 @@ export default function NavLinks({
       aria-label="Principal"
       className="lg:hidden fixed inset-x-0 bottom-0 z-20 flex border-t border-[var(--border)] bg-[var(--sidebar-bg)]/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
     >
-      {itens.map(({ href, rotulo, rotuloCurto, icone: Icone }) => {
+      {itens.filter((item) => !item.soNaLateral).map(({ href, rotulo, rotuloCurto, icone: Icone }) => {
         const alerta = alertas[href];
         return (
           <Link

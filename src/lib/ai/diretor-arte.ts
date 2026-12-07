@@ -426,6 +426,9 @@ export interface ContextoPeca {
   // outras vêm só como contexto. Da segunda em diante, a capa pronta vai em data
   // URL para o diretor ver o visual que esta lâmina continua.
   carrossel?: { lamina: number; total: number; outras: string; capa?: string };
+  // Hora (em Date.now()) até a qual a ficha precisa sair, para o montador de reserva
+  // ainda caber na função do worker. Sem prazo, vale o tempo do cliente.
+  prazo?: number;
 }
 
 // Uma imagem do pedido como o diretor a recebe: o que foi para o gerador e o que vem
@@ -737,25 +740,34 @@ export async function montarPromptDiretorArte(ctx: ContextoPeca): Promise<Result
 
   // maxRetries 0 porque criarCompletionComRetry já tenta de novo. Somando os
   // retries do SDK, a ficha podia gastar 240s de uma função que vive 120s.
-  const openai = new OpenAI({ apiKey, timeout: 40_000, maxRetries: 0 });
-  const completion = await criarCompletionComRetry(openai, {
-    model: TEXT_PROMPT_BUILDER_MODEL,
-    temperature: 0.85,
-    response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: systemDiretorArte(ctx.nicho, ctx.pedido, evento) },
-      {
-        role: "user",
-        content:
-          imagens.length > 0
-            ? [
-                { type: "text", text: usuario },
-                ...imagens.map((url) => ({ type: "image_url" as const, image_url: { url, detail: "high" as const } })),
-              ]
-            : usuario,
-      },
-    ],
-  });
+  //
+  // Uma tentativa longa em vez de duas de 40 s: com imagem de estilo e pedido longo a
+  // ficha passou dos 40 s nas duas, e a peça morreu sem imagem (07/12/2026). A imagem
+  // não precisa caber na mesma função: se a ficha demorar, ela sai na seguinte (ver
+  // gerar-peca.ts). Tempo esgotado não se repete; erro de rede ou 5xx, sim.
+  const openai = new OpenAI({ apiKey, timeout: 75_000, maxRetries: 0 });
+  const completion = await criarCompletionComRetry(
+    openai,
+    {
+      model: TEXT_PROMPT_BUILDER_MODEL,
+      temperature: 0.85,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: systemDiretorArte(ctx.nicho, ctx.pedido, evento) },
+        {
+          role: "user",
+          content:
+            imagens.length > 0
+              ? [
+                  { type: "text", text: usuario },
+                  ...imagens.map((url) => ({ type: "image_url" as const, image_url: { url, detail: "high" as const } })),
+                ]
+              : usuario,
+        },
+      ],
+    },
+    { prazo: ctx.prazo, repetirAposDemora: false },
+  );
 
   const texto = completion.choices[0]?.message?.content;
   if (!texto) throw new Error("O diretor de arte não devolveu ficha.");

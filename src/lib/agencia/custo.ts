@@ -1,4 +1,5 @@
 import { APIError } from "openai";
+import { erroDaApi } from "@/lib/ai/erros-openai";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { UsoImagem } from "@/lib/ai/openai-image";
 import type { EtapaCusto, TipoGeracao } from "./types";
@@ -80,8 +81,12 @@ export function custoTextoUSD(modelo: string, tokensEntrada: number, tokensSaida
 // lançar a estimativa inventava custo. Em 05/11/2026 duas recusas por saldo zerado
 // entraram como US$ 0,008 cada. O resto (tempo esgotado, erro 5xx, resposta
 // quebrada) pode ter sido processado e cobrado, então vale a estimativa.
+//
+// O erro da imagem chega embrulhado (ver openai-image.ts): o da OpenAI está na causa.
+// Olhando só o de fora, até 07/12/2026 toda recusa da imagem entrava com o custo estimado.
 export function custoDaFalha(erro: unknown, estimativaUsd: number): number {
-  return erro instanceof APIError && erro.status !== undefined && erro.status < 500 ? 0 : estimativaUsd;
+  const daApi = erroDaApi(erro);
+  return daApi instanceof APIError && daApi.status !== undefined && daApi.status < 500 ? 0 : estimativaUsd;
 }
 
 export interface RegistroGeracao {
