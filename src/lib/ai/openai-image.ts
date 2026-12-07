@@ -55,12 +55,17 @@ const LABELS_ENTRADA: Record<TipoEntradaImagem, string> = {
   // imagem, como um objeto, e o rótulo vai ANTES do prompt.
   referencia_pedido:
     "a imagem de referência que o operador escolheu para este pedido, e não a arte a ser refeita — siga as instruções abaixo e aproveite dela só o que elas indicarem; nenhum texto, preço, frase, marca ou logotipo dela entra na arte, a não ser que as instruções abaixo citem",
-  logotipo: "o logotipo da marca do lojista anexado — inclua de forma discreta e legível na arte, sem distorcer",
+  // O lugar e o jeito da logo são das instruções: "inclua discreta e legível" vinha antes
+  // delas e ganhava. Em 07/12/2026, numa autoescola, "deixe a logo bem transparente como fundo"
+  // saiu com a marca d'água e a logo opaca no canto, e o carro desenhado dentro da logo
+  // virou um carro de foto na arte.
+  logotipo:
+    "o logotipo da marca do lojista anexado — reproduza exatamente este desenho, sem distorcer; ele entra uma vez só, a não ser que as instruções abaixo peçam mais, e o lugar, o tamanho e o jeito dele, inclusive transparente ou como marca d'água, seguem as instruções abaixo; sem instrução sobre ele, entra discreto e legível; o que está desenhado dentro da logo, como um carro ou um produto, não vira objeto separado na arte se as instruções não pedirem",
   base: "a imagem base a ser editada — aplique o ajuste pedido preservando o restante exatamente como está",
   // Existe porque o rótulo de "base" manda preservar tudo, e ele vai ANTES do
   // prompt: contradizia a instrução de reorganizar a composição.
   arte_melhorar:
-    "a arte atual do cliente — mantenha a campanha, o produto e as informações comerciais visíveis nela, sem acrescentar nenhuma, e reorganize a composição conforme as instruções abaixo; quando elas mandarem mudar ou acrescentar algo, vale o que elas dizem",
+    "a arte atual do cliente — mantenha a campanha, o produto e as informações comerciais visíveis nela, sem acrescentar informação nem produto, veículo, pessoa ou outro objeto de destaque que ela não tenha, e reorganize a composição conforme as instruções abaixo; quando elas mandarem mudar ou acrescentar algo, vale o que elas dizem",
   // O rótulo de "base" manda preservar tudo, inclusive o enquadramento que precisa mudar.
   arte_novo_formato:
     "a arte pronta do cliente, feita em outra proporção — é esta mesma peça que deve ser refeita no formato pedido abaixo",

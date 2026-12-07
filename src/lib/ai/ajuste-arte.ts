@@ -25,6 +25,12 @@ import type { RecorteDescrito } from "@/lib/agencia/types";
 // porque "pareciam combinar" com o pedido. A regra de que de cada imagem entra só o
 // que o pedido nomeia abre as regras das referências; com ela, a arte ficou a mesma
 // e só os copos mudaram.
+//
+// Em 07/12/2026, numa autoescola, duas ordens erraram o alvo. "Trocar pra uma fonte mais
+// bonita" virou só o parágrafo, numa serifada "mais elegante" igual à anterior, com o
+// título travado no "manter". E "deixe apenas o símbolo da auto escola transparente,
+// adicione também do lado direito" virou losangos vazios, "sem textos e sem carro",
+// quando o símbolo era a marca d'água que já estava na arte.
 
 const SYSTEM_AJUSTE = `Você é o finalizador de uma agência de publicidade. Recebe uma arte pronta e o pedido de mudança do operador, e escreve a ordem de edição que vai para o gerador de imagem.
 
@@ -46,8 +52,10 @@ Responda SOMENTE com um objeto JSON:
 Em "mudanca":
 - Cubra tudo o que o pedido mandou e nada além disso.
 - Olhe a arte e nomeie cada elemento como ele aparece nela, dizendo onde está.
+- Quando o pedido cita algo que já está na arte, como "o símbolo transparente" ou "a marca d'água", é aquele elemento, com o desenho que ele tem nela: diga onde ele está e o que mostra. "Deixe apenas X" tira o resto que o pedido citou e mantém X como está, e "adicione também do outro lado" é uma cópia igual dele, com o mesmo desenho, tamanho e transparência. Não troque o desenho por uma versão vazia, só com o contorno, sem os textos ou sem a figura.
 - Descreva o resultado, não a intenção. "Em formato de desenho" vira "ilustração 2D de desenho animado, com contorno preto marcado, cores chapadas e sombras simples". "Fundo mais escuro" diz qual fundo e o quanto.
 - Pedido de tamanho sem número vira número: "maior" é cerca de 30% maior, e "um pouco maior" é cerca de 15%.
+- Troca de letra ou fonte que não diz qual texto vale para o título e para os outros textos. A letra nova é de outra família, bem diferente da atual, descrita pelo desenho, como "cursiva caligráfica de traço fino" ou "serifada de alto contraste": "mais elegante" na mesma família volta igual.
 - Texto novo vai entre aspas, exatamente como o operador escreveu, dizendo qual texto da arte ele substitui ou onde ele entra. Preço novo leva os centavos: "R$ 14" vira "R$ 14,00".
 - Só entra texto que o operador escreveu ou que o pedido mandou tirar de uma imagem. Pedido de tema sem texto, como "a promoção é para Black Friday", mostra o tema com as palavras do pedido, num título ou selo que a arte já tem, sem frase nova.
 - Inclua só o que deixaria a cena errada se não mudasse junto: o entregador em desenho leva junto a moto em que ele está.

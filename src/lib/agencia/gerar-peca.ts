@@ -183,10 +183,22 @@ async function materiaisDaPeca(
   // novo só dá ao modelo motivo para redesenhar o que devia preservar. A logo
   // volta apenas quando o pedido fala dela, para ele ter o desenho certo, ou quando
   // a mudança de formato faz o gerador desenhar a peça de novo.
+  //
+  // Ela vai só para consulta, como a do parceiro: o pedido que fala da logo pode ser
+  // para tirá-la. Com o rótulo da criação ("inclua discreta e legível"), "pode tirar o
+  // carro e a logo da arte" recebia junto a ordem de pôr a logo (07/12/2026).
   if (caminho.ajustando) {
     const pedeLogo = caminho.mudandoFormato || /\b(logo|logotipo|logomarca)\b/i.test(manual.instrucaoAjuste ?? "");
     const [e, anexadas] = await Promise.all([
-      logo && pedeLogo ? baixarComoEntrada(logo.url, "logotipo") : null,
+      logo && pedeLogo
+        ? baixarComoEntrada(
+            logo.url,
+            "logotipo",
+            caminho.mudandoFormato
+              ? undefined
+              : "o logotipo da marca do lojista, só para consulta — se a arte tiver ou passar a ter essa logo, inteira, transparente ou como marca d'água, use exatamente este desenho, sem redesenhar; se a ordem abaixo mandar tirar a logo, ela sai da arte",
+          )
+        : null,
       referenciasDoAjuste(manual.imagensAjuste ?? []),
     ]);
     return { entradas: [...(e ? [e] : []), ...entradasParceiros, ...anexadas], parceiros: nomesParceiros, fotos: 0 };
