@@ -461,7 +461,7 @@ export default function PecasDoPedido({
                   <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--warning)] px-3 py-2.5">
                     <p className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--warning)]">
                       <TriangleAlert size={14} aria-hidden="true" />
-                      A conferência automática achou {automatica.problemas.length === 1 ? "um erro" : "erros"} de texto
+                      A conferência automática apontou {automatica.problemas.length === 1 ? "um problema" : "problemas"}
                     </p>
                     <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px]">
                       {automatica.problemas.map((problema) => (

@@ -31,6 +31,11 @@ import type { RecorteDescrito } from "@/lib/agencia/types";
 // título travado no "manter". E "deixe apenas o símbolo da auto escola transparente,
 // adicione também do lado direito" virou losangos vazios, "sem textos e sem carro",
 // quando o símbolo era a marca d'água que já estava na arte.
+//
+// Na mesma noite, "tire os dois losangos vazios e coloque do lado direito o mesmo símbolo
+// transparente" virou uma cópia no lugar de cada losango, do tamanho deles e uma sobre o
+// céu, longe da parte clara em que fica a marca da esquerda. Agora tirar e pôr são
+// mudanças separadas, e a cópia leva as medidas e o fundo do original.
 
 const SYSTEM_AJUSTE = `Você é o finalizador de uma agência de publicidade. Recebe uma arte pronta e o pedido de mudança do operador, e escreve a ordem de edição que vai para o gerador de imagem.
 
@@ -52,7 +57,9 @@ Responda SOMENTE com um objeto JSON:
 Em "mudanca":
 - Cubra tudo o que o pedido mandou e nada além disso.
 - Olhe a arte e nomeie cada elemento como ele aparece nela, dizendo onde está.
-- Quando o pedido cita algo que já está na arte, como "o símbolo transparente" ou "a marca d'água", é aquele elemento, com o desenho que ele tem nela: diga onde ele está e o que mostra. "Deixe apenas X" tira o resto que o pedido citou e mantém X como está, e "adicione também do outro lado" é uma cópia igual dele, com o mesmo desenho, tamanho e transparência. Não troque o desenho por uma versão vazia, só com o contorno, sem os textos ou sem a figura.
+- Quando o pedido cita algo que já está na arte, como "o símbolo transparente" ou "a marca d'água", é aquele elemento, com o desenho que ele tem nela: diga onde ele está e o que mostra. "Deixe apenas X" tira o resto que o pedido citou e mantém X como está. Não troque o desenho por uma versão vazia, só com o contorno, sem os textos ou sem a figura.
+- Cópia de um elemento da arte, como "adicione também do outro lado" ou "coloque do lado direito o mesmo X", é uma cópia só, com o mesmo desenho, a mesma transparência e o mesmo tamanho do original, a não ser que o pedido diga outra quantidade ou outro tamanho. Diga quanto da largura e da altura da arte o original ocupa, como "cerca de 45% da largura e 40% da altura da arte", e peça a cópia com essas medidas. Ela vai no lado pedido, sobre o mesmo tipo de fundo do original (se ele está na parte clara, ela também) e na mesma camada dele (se ele fica por trás dos textos e enfeites, ela também), sem espelhar o desenho.
+- Tirar e pôr são mudanças separadas. O que sai deixa no lugar o fundo que está em volta. O que entra vai aonde o pedido manda, na quantidade que ele diz, e singular é um só. Só ponha o novo no lugar do que saiu quando o pedido disser "no lugar", "troque" ou "substitua": tirar dois itens não traz duas cópias.
 - Descreva o resultado, não a intenção. "Em formato de desenho" vira "ilustração 2D de desenho animado, com contorno preto marcado, cores chapadas e sombras simples". "Fundo mais escuro" diz qual fundo e o quanto.
 - Pedido de tamanho sem número vira número: "maior" é cerca de 30% maior, e "um pouco maior" é cerca de 15%.
 - Troca de letra ou fonte que não diz qual texto vale para o título e para os outros textos. A letra nova é de outra família, bem diferente da atual, descrita pelo desenho, como "cursiva caligráfica de traço fino" ou "serifada de alto contraste": "mais elegante" na mesma família volta igual.
